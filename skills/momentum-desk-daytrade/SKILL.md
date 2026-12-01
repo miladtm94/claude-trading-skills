@@ -92,7 +92,7 @@ Run `review_journal.py` (Step 1) and write the JSON to `reviews/<YYYY-MM-DD>`. A
 
 ```bash
 python3 skills/momentum-desk-daytrade/scripts/plan_trade.py \
-  --broker betashares --symbol BHP --entry 45.20 --stop 44.95 --target 45.66 \
+  --broker ibkr-asx --symbol BHP --entry 45.20 --stop 44.95 --target 45.66 \
   --account 10000 --risk-pct 0.5
 ```
 
