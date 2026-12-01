@@ -205,3 +205,45 @@ def test_cli_reports_bad_input(tmp_path):
         text=True,
     )
     assert r.returncode == 1 and "error" in r.stderr
+
+
+def test_levels_fill_missing_fields_and_cap_confidence(s):
+    c = {
+        "symbol": "AAA",
+        "market": "ASX",
+        "broker": "Betashares",
+        "catalyst": "news",
+        "momentum": 4,
+        "confidence": "high",
+    }
+    levels = [
+        {
+            "symbol": "AAA",
+            "entry": 10.0,
+            "stop": 9.96,
+            "target1": 10.1,
+            "last": 9.98,
+            "changePct": 6.0,
+            "relVolPace": 4.2,
+            "dataStatus": "DELAYED",
+            "entryTrigger": "Break above opening-range high",
+            "levelNote": "delayed",
+        }
+    ]
+    doc = build("x", {}, [c], s, levels=levels)
+    a = doc["candidates"][0]
+    assert a["rank"] == 1 and a["entry"] == 10.0 and a["relVol"] == 4.2
+    assert a["confidence"] == "medium" and a["dataStatus"] == "DELAYED"
+
+
+def test_researched_levels_win_over_ibkr_levels(s):
+    c = {
+        "symbol": "AAA",
+        "market": "ASX",
+        "entry": 10.0,
+        "stop": 9.97,
+        "target1": 10.1,
+        "momentum": 4,
+    }
+    doc = build("x", {}, [c], s, levels=[{"symbol": "AAA", "entry": 11, "stop": 10, "target1": 12}])
+    assert doc["candidates"][0]["entry"] == 10.0

@@ -136,6 +136,36 @@ def first_rejection(
     return None, plan.to_dict()
 
 
+LEVEL_FIELDS = ("entry", "stop", "target1", "entryTrigger", "invalidIf", "setup")
+
+
+def merge_levels(candidates: list[dict[str, Any]], levels: Any) -> list[dict[str, Any]]:
+    """Fill candidates from ibkr_features.py levels; researched values win."""
+    if not isinstance(levels, list):
+        return candidates
+    by_sym = {str(lv.get("symbol", "")).upper(): lv for lv in levels if isinstance(lv, dict)}
+    out = []
+    for c in candidates:
+        c = dict(c)
+        lv = by_sym.get(str(c.get("symbol", "")).upper())
+        if lv:
+            for key in LEVEL_FIELDS:
+                if c.get(key) in (None, "") and lv.get(key) not in (None, ""):
+                    c[key] = lv[key]
+            for src, dst in (
+                ("last", "priceAtScan"),
+                ("changePct", "changePct"),
+                ("relVolPace", "relVol"),
+            ):
+                if c.get(dst) is None and lv.get(src) is not None:
+                    c[dst] = lv[src]
+            c["dataStatus"] = lv.get("dataStatus")
+            if lv.get("levelNote"):
+                c["levelNote"] = lv["levelNote"]
+        out.append(c)
+    return out
+
+
 def build(
     session: str,
     market: dict[str, Any],
@@ -146,7 +176,9 @@ def build(
     scanned_at: str | None = None,
     no_trade_reason: str | None = None,
     notes: str = "",
+    levels: Any = None,
 ) -> dict[str, Any]:
+    candidates = merge_levels(candidates, levels)
     eps = ep_index(ep_report)
     regime, zone = crypto_regime(regime_report)
     passed, rejected = [], []
@@ -176,7 +208,9 @@ def build(
             c["rank"], c["rejectReason"] = None, reason
             rejected.append(c)
         else:
-            if c.get("epState") == "DAY1_WATCH" and c.get("confidence") == "high":
+            if c.get("confidence") == "high" and (
+                c.get("epState") == "DAY1_WATCH" or c.get("dataStatus") not in (None, "REALTIME")
+            ):
                 c["confidence"] = "medium"
             passed.append(c)
     passed.sort(
@@ -243,6 +277,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--candidates-json", required=True)
     p.add_argument("--ep-report", help="stockbee-episodic-pivot-analyzer JSON report")
     p.add_argument("--crypto-regime-json", help="crypto-regime-analyzer JSON report")
+    p.add_argument("--levels-json", help="ibkr_features.py levels output")
     p.add_argument("--settings-json", help="Momentum Desk settings document")
     p.add_argument("--scanned-at")
     p.add_argument("--no-trade-reason")
@@ -267,6 +302,7 @@ def main(argv: list[str] | None = None) -> int:
             scanned_at=args.scanned_at,
             no_trade_reason=args.no_trade_reason,
             notes=args.notes,
+            levels=load_json(args.levels_json),
         )
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)

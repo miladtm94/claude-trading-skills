@@ -49,6 +49,7 @@ Run an intraday news-momentum scan for an Australia-based trader (ASX via Betash
 - `stockbee-episodic-pivot-analyzer` (same repo) for catalyst scoring; runs offline from an events JSON
 - Optional: `crypto-regime-analyzer` (free CoinGecko/Binance data, no key) when the network allows it
 - Optional: `FMP_API_KEY` for OHLCV enrichment in the EP analyzer (US symbols only)
+- Recommended: the Interactive Brokers (IBKR) connector for screeners, quotes and price bars. Use only its read-only tools (`get_screener_asset_classes`, `get_screener_capabilities`, `preview_screener`, `search_contracts`, `get_price_snapshot`, `get_price_history`). Never call order, alert, watchlist or saved-screener tools (`create_order_instruction`, `delete_order_instruction`, `create_alert`, `update_alert`, `set_alert_status`, `delete_alert`, `create_watchlist`, `edit_watchlist`, `delete_watchlist`, `create_saved_screener`, `update_saved_screener`, `delete_saved_screener`)
 - For publishing: the Momentum Desk artifact database tools (`db_get`, `db_write`, `db_list`) and its slug
 
 ---
@@ -82,11 +83,11 @@ For crypto, run `crypto-regime-analyzer` when its data sources are reachable and
 
 ### Step 3: Catalyst discovery
 
-Follow `references/scan_workflow.md`. Aim for five candidates with company-specific news from the last 24 hours, a gap of 3–20%, heavy relative volume and enough liquidity. Record numbers exactly as the sources state them. Reject rumours, social-media hype, penny stocks, names up more than 20% and binary events inside the trading window, with a `rejectReason`.
+When the IBKR connector is available, start from its screener (`references/ibkr_data.md`): today's top percentage gainers with liquidity filters. Then confirm a fresh, company-specific catalyst for each mover by web search. Without IBKR, follow the web search plan in `references/scan_workflow.md`. Aim for five candidates with company-specific news from the last 24 hours, a gap of 3–20%, heavy relative volume and enough liquidity. Record numbers exactly as the sources state them. Reject rumours, social-media hype, penny stocks, names up more than 20% and binary events inside the trading window, with a `rejectReason`.
 
 ### Step 4: Score catalysts with the EP analyzer
 
-Write the stock candidates to `work/events.json` using the field mapping in `references/scan_workflow.md`, then run:
+With IBKR data, save the snapshot and price-history responses as described in `references/ibkr_data.md` and run `ibkr_features.py`; it writes `work/events.json` and `work/levels.json` (opening range, VWAP, pace-adjusted relative volume, suggested entry/stop/target). Without IBKR, write `work/events.json` by hand using the field mapping in `references/scan_workflow.md`. Then run:
 
 ```bash
 python3 skills/stockbee-episodic-pivot-analyzer/scripts/analyze_ep.py \
@@ -105,15 +106,23 @@ python3 skills/momentum-desk-daytrade/scripts/build_scan.py \
   --candidates-json work/candidates.json \
   --ep-report reports/stockbee_episodic_pivot_<timestamp>.json \
   [--crypto-regime-json reports/<crypto-regime-report>.json] \
-  --settings-json work/settings.json --notes "<data limitations>" \
-  --output work/scan.json
+  --settings-json work/settings.json [--levels-json work/levels.json] \
+  --notes "<data limitations>" --output work/scan.json
 ```
 
 The script applies the hard filters, sizes every plan with AU broker fees (`references/broker_fees_au.md`), rejects anything whose net reward:risk after fees is below 1, ranks at most three, and validates the document. Never hand-edit ranks; change inputs and rerun.
 
 ### Step 6: Publish
 
-Write `work/scan.json` to `scans/<YYYY-MM-DD Sydney date>-<asx|us>` with `db_write` (`op: set`; pass `ifVersion` if the document exists). Finish with a two-to-three-line summary: ranked symbols with trigger, stop and target, or "No trade" with the reason, and "Details in Momentum Desk".
+Write `work/scan.json` to `scans/<YYYY-MM-DD Sydney date>-<asx|us>` with `db_write` (`op: set`; pass `ifVersion` if the document exists). Finish with the notification text, one line per ranked setup and nothing else:
+
+```
+SETUP 1 · SLX (ASX) · buy above 3.23 · stop 3.09 · target 3.27 · net R:R 1.6 · data real-time
+SETUP 2 · ...
+Open Momentum Desk → Plan before entering. Research only.
+```
+
+or, when nothing qualifies: `No trade (<session>): <one-line reason>`.
 
 ### Weekly review
 
@@ -126,6 +135,7 @@ Run `review_journal.py` (Step 1) and write the JSON to `reviews/<YYYY-MM-DD>`. A
 **References:**
 
 - `skills/momentum-desk-daytrade/references/broker_fees_au.md`
+- `skills/momentum-desk-daytrade/references/ibkr_data.md`
 - `skills/momentum-desk-daytrade/references/intraday_rules.md`
 - `skills/momentum-desk-daytrade/references/momentum_desk_schema.md`
 - `skills/momentum-desk-daytrade/references/scan_workflow.md`
@@ -133,6 +143,7 @@ Run `review_journal.py` (Step 1) and write the JSON to `reviews/<YYYY-MM-DD>`. A
 **Scripts:**
 
 - `skills/momentum-desk-daytrade/scripts/build_scan.py`
+- `skills/momentum-desk-daytrade/scripts/ibkr_features.py`
 - `skills/momentum-desk-daytrade/scripts/md_core.py`
 - `skills/momentum-desk-daytrade/scripts/plan_trade.py`
 - `skills/momentum-desk-daytrade/scripts/review_journal.py`
