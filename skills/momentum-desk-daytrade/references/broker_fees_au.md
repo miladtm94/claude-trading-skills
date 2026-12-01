@@ -11,10 +11,11 @@ Checked 30 November 2026 from each broker's public pricing page. Brokers change 
 | IBKR | AUD→USD conversion | About 0.2 bps, minimum US$2 per conversion | One-off when funding; not per trade |
 | Kraken Pro AU | Crypto spot | Tier 1 0.40% maker / 0.80% taker; tier 2 0.30/0.60; tier 3 0.22/0.38; tier 4 0.20/0.35 | Tier by 30-day volume or assets on platform |
 
-## Venue Suitability for Intraday Trading
+## Venue Routing
 
-- Betashares Direct is built for long-term investing and applies a Fair Use Policy against excessive or unreasonable trading activity. Do not route intraday setups there; scans assign ASX setups to IBKR.
-- None of Betashares Direct, CMC Invest or moomoo AU offers a data API that the cloud scans can use for ASX prices; IBKR is the data source.
+- ASX setups go to Betashares Direct ($0 brokerage) when the stock is an ASX ETF or one of its 550+ supported shares; otherwise IBKR. The trader takes occasional ASX trades (not several a day), which fits Betashares Direct's Fair Use Policy; keep it that way.
+- US setups go to IBKR; crypto to Kraken Pro.
+- Betashares Direct, CMC Invest and moomoo AU offer no data API the cloud scans can use for ASX prices; IBKR is the data source.
 
 ## Modelling Choices
 

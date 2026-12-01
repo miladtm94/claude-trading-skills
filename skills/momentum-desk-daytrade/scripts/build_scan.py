@@ -30,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from md_core import RANKABLE_EP_STATES, STATE_PRIORITY, Settings, plan_trade  # noqa: E402
 
 MARKETS = {"ASX": "ASX", "US": "US", "CRYPTO": "Crypto"}
-DEFAULT_BROKER = {"ASX": "IBKR", "US": "IBKR", "Crypto": "Kraken"}
+DEFAULT_BROKER = {"ASX": "Betashares", "US": "IBKR", "Crypto": "Kraken"}
 EP_STATE_REASON = {
     "DELAYED_EP_WATCH": "EP analyzer: DELAYED_EP_WATCH - do not chase Day 1; watch for a pullback.",
     "CATALYST_WATCH": "EP analyzer: CATALYST_WATCH - price/volume has not confirmed the news.",

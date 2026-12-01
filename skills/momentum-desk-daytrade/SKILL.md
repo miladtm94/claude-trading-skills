@@ -58,7 +58,7 @@ Only `ACTIONABLE_DAY1` and `DAY1_WATCH` may be ranked. `DELAYED_EP_WATCH` means 
 
 ### Step 5: Plan levels and build the scan
 
-For each surviving candidate set `entryTrigger`, `entry`, `stop` (technical level, at most 0.7% below entry), `target1` (about +1%), `invalidIf`, `risk`, `confidence`, `momentum` (1–5) and `broker`. Save `work/candidates.json`, then:
+For each surviving candidate set `entryTrigger`, `entry`, `stop` (technical level, at most 0.7% below entry), `target1` (about +1%), `invalidIf`, `risk`, `confidence`, `momentum` (1–5) and `broker` (ASX: "Betashares" when the stock is an ASX ETF or likely on Betashares Direct's list of 550+ shares, otherwise "IBKR"; US: "IBKR"; crypto: "Kraken"). Save `work/candidates.json`, then:
 
 ```bash
 python3 skills/momentum-desk-daytrade/scripts/build_scan.py \
@@ -92,7 +92,7 @@ Run `review_journal.py` (Step 1) and write the JSON to `reviews/<YYYY-MM-DD>`. A
 
 ```bash
 python3 skills/momentum-desk-daytrade/scripts/plan_trade.py \
-  --broker ibkr-asx --symbol BHP --entry 45.20 --stop 44.95 --target 45.66 \
+  --broker betashares --symbol BHP --entry 45.20 --stop 44.95 --target 45.66 \
   --account 10000 --risk-pct 0.5
 ```
 

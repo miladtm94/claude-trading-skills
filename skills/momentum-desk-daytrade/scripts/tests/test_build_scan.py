@@ -247,3 +247,19 @@ def test_researched_levels_win_over_ibkr_levels(s):
     }
     doc = build("x", {}, [c], s, levels=[{"symbol": "AAA", "entry": 11, "stop": 10, "target1": 12}])
     assert doc["candidates"][0]["entry"] == 10.0
+
+
+def test_asx_defaults_to_betashares_and_ibkr_when_named(s):
+    a = {
+        "symbol": "AAA",
+        "market": "ASX",
+        "entry": 10.0,
+        "stop": 9.96,
+        "target1": 10.1,
+        "momentum": 4,
+    }
+    b = dict(a, symbol="BBB", broker="IBKR")
+    doc = build("x", {}, [a, b], s)
+    by = {c["symbol"]: c for c in doc["candidates"]}
+    assert by["AAA"]["broker"] == "Betashares" and by["AAA"]["plan"]["fees_round_trip"] == 0
+    assert by["BBB"]["plan"]["fees_round_trip"] >= 12.0  # IBKR ASX minimum A$6 per side
