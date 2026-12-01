@@ -10,7 +10,7 @@ permalink: /en/skill-catalog/
 # Skill Catalog
 {: .no_toc }
 
-A comprehensive catalog of all 74 Claude Trading Skills organized by category. Badge indicators show API requirements at a glance.
+A comprehensive catalog of all 75 Claude Trading Skills organized by category. Badge indicators show API requirements at a glance.
 {: .fs-6 .fw-300 }
 
 > Use English skill names ("CANSLIM", "VCP", "FinViz", etc.) for best search results on this page.
@@ -84,6 +84,7 @@ A comprehensive catalog of all 74 Claude Trading Skills organized by category. B
 | `market-environment-analysis` | `workflow_step` | — |
 | `market-news-analyst` | `workflow_step` | — |
 | `market-top-detector` | `workflow_step` | — |
+| `momentum-desk-daytrade` | `standalone` | Runs a complete scheduled scan and journal review that publishes to the Momentum Desk app. |
 | `mt5-robot-tester` | `research_only` | — |
 | `news-reaction-failure-analyzer` | `workflow_step` | — |
 | `options-strategy-advisor` | `standalone` | Provides self-contained options education, pricing, and scenario analysis. |
@@ -242,6 +243,7 @@ A comprehensive catalog of all 74 Claude Trading Skills organized by category. B
 | **Skill Integration Tester** | Validates multi-skill workflows defined in CLAUDE.md by checking skill existence, inter-skill data contracts (JSON schema compatibility), and handoff integrity | <span class="badge badge-free">No API</span> |
 | **[Trade Hypothesis Ideator]({{ '/en/skills/trade-hypothesis-ideator/' | relative_url }})** | Generates falsifiable trade strategy hypotheses from market data, trade logs, and journal snippets with ranked hypothesis cards and optional strategy.yaml export | <span class="badge badge-free">No API</span> |
 | **[Stockbee Episodic Pivot Analyzer]({{ '/en/skills/stockbee-episodic-pivot-analyzer/' | relative_url }})** | Analyzes episodic-pivot candidates and their catalyst, price, volume, and follow-through evidence | <span class="badge badge-optional">FMP Optional</span> |
+| **[Momentum Desk Daytrade]({{ '/en/skills/momentum-desk-daytrade/' | relative_url }})** | Intraday news-momentum scan for Australia-based traders: EP-scored catalysts, ~1% targets sized net of Betashares/IBKR/Kraken fees, circuit-breaker rules, published to the Momentum Desk phone app | <span class="badge badge-free">No API</span> |
 | **[Stockbee Setup Fluency Trainer]({{ '/en/skills/stockbee-setup-fluency-trainer/' | relative_url }})** | Builds repeatable Stockbee setup-recognition practice from local examples with optional FMP enrichment | <span class="badge badge-optional">FMP Optional</span> |
 | **[Trading Skills Navigator]({{ '/en/skills/trading-skills-navigator/' | relative_url }})** | The on-ramp: from a natural-language trading goal, recommends the right workflow, skillset, API profile, and setup path. Deterministic recommender with honest "no workflow yet" gaps; no-API and beginner paths | <span class="badge badge-free">No API</span> |
 | **Weekly Trade Strategy** | Structured template and workflow for weekly trade strategy reports | <span class="badge badge-workflow">Workflow</span> |
@@ -379,5 +381,6 @@ A comprehensive catalog of all 74 Claude Trading Skills organized by category. B
 | Value Dividend Screener | Required | Recommended | -- |
 | VCP Screener | Required | -- | -- |
 | Weekly Performance Digest | -- | -- | -- |
+| Momentum Desk Daytrade | -- | -- | -- |
 
 "--" means not required. "Required" means the skill cannot run without that provider; "Recommended" means the provider is the preferred path but a fallback exists; "Optional" means it only enhances functionality.

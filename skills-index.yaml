@@ -2453,3 +2453,33 @@ skills:
   - final_research_report_json_and_markdown
   - self_contained_audit_bundle
   workflows: []
+- id: momentum-desk-daytrade
+  display_name: Momentum Desk Daytrade
+  category: advanced-satellite
+  status: beta
+  operational_role:
+    type: standalone
+    rationale: "Runs a complete scheduled scan and journal review that publishes to the Momentum Desk app."
+  summary: Intraday news-momentum scan for an Australia-based trader (ASX via Betashares
+    Direct or IBKR, US via IBKR, crypto via Kraken Pro) that scores catalysts with the
+    Episodic Pivot analyzer, sizes ~1% targets net of AU broker fees, applies drawdown
+    circuit-breaker rules, and publishes to the Momentum Desk phone app.
+  timeframe: daily
+  difficulty: advanced
+  integrations:
+  - id: websearch
+    type: web
+    requirement: required
+    note: Live market context and catalyst discovery via WebSearch / WebFetch
+  - id: local_calculation
+    type: calculation
+    requirement: not_required
+    note: Fee-aware sizing, scan building and journal review; standard library only
+  inputs:
+  - catalyst_events
+  - momentum_desk_settings
+  - momentum_desk_journal
+  outputs:
+  - momentum_desk_scan
+  - momentum_desk_review
+  workflows: []

@@ -10,7 +10,7 @@ permalink: /ja/skill-catalog/
 # スキル一覧
 {: .no_toc }
 
-全74個のClaude Trading Skillsをカテゴリ別に紹介します。各スキルのAPI要件バッジで、利用に必要な外部サービスをすぐに確認できます。
+全75個のClaude Trading Skillsをカテゴリ別に紹介します。各スキルのAPI要件バッジで、利用に必要な外部サービスをすぐに確認できます。
 {: .fs-6 .fw-300 }
 
 > 検索は英語スキル名（"CANSLIM", "VCP", "FinViz"等）での検索を推奨します。日本語の部分一致検索は制限があります。
@@ -84,6 +84,7 @@ permalink: /ja/skill-catalog/
 | `market-environment-analysis` | `workflow_step` | — |
 | `market-news-analyst` | `workflow_step` | — |
 | `market-top-detector` | `workflow_step` | — |
+| `momentum-desk-daytrade` | `standalone` | Runs a complete scheduled scan and journal review that publishes to the Momentum Desk app. |
 | `mt5-robot-tester` | `research_only` | — |
 | `news-reaction-failure-analyzer` | `workflow_step` | — |
 | `options-strategy-advisor` | `standalone` | Provides self-contained options education, pricing, and scenario analysis. |
@@ -242,6 +243,7 @@ permalink: /ja/skill-catalog/
 | **Skill Integration Tester** | CLAUDE.mdで定義されたマルチスキルワークフローをスキル存在、データ契約互換性、ハンドオフ整合性の観点で検証 | <span class="badge badge-free">API不要</span> |
 | **Trade Hypothesis Ideator** | マーケットデータ、トレードログ、ジャーナルから反証可能なトレード仮説を生成しランキング。strategy.yamlエクスポート対応 | <span class="badge badge-free">API不要</span> |
 | **[Stockbee Episodic Pivot Analyzer]({{ '/ja/skills/stockbee-episodic-pivot-analyzer/' | relative_url }})** | エピソディックピボット候補のカタリスト、価格、出来高、フォロースルーの根拠を分析 | <span class="badge badge-optional">FMP任意</span> |
+| **[Momentum Desk Daytrade]({{ '/ja/skills/momentum-desk-daytrade/' | relative_url }})** | 豪州在住トレーダー向けの日中ニュース・モメンタムスキャン：EP スコア付きカタリスト、Betashares/IBKR/Kraken の手数料控除後で約1%の目標を計算、サーキットブレーカー規則、Momentum Desk アプリへ公開 | <span class="badge badge-free">API不要</span> |
 | **[Stockbee Setup Fluency Trainer]({{ '/ja/skills/stockbee-setup-fluency-trainer/' | relative_url }})** | ローカル事例からStockbeeセットアップ認識を反復練習し、必要に応じてFMPデータで補強 | <span class="badge badge-optional">FMP任意</span> |
 | **[Trading Skills Navigator]({{ '/ja/skills/trading-skills-navigator/' | relative_url }})** | オンランプ。自然言語のトレード目標から最適なワークフロー・スキルセット・API要件・セットアップ手順を推奨。決定論的レコメンダーと「該当ワークフロー未提供」の正直なギャップ提示。API不要・初心者向けパス対応 | <span class="badge badge-free">API不要</span> |
 | **Weekly Trade Strategy** | 週次トレード戦略の構造化テンプレートとワークフロー | <span class="badge badge-workflow">ワークフロー</span> |
@@ -359,6 +361,7 @@ permalink: /ja/skill-catalog/
 | Stanley Druckenmiller Investment | - | - | - |
 | Stockbee 20% Study | 必須 | - | - |
 | Stockbee Episodic Pivot Analyzer | 任意 | - | - |
+| Momentum Desk Daytrade | - | - | - |
 | Stockbee Exhaustion Hammer Screener | 必須 | - | - |
 | Stockbee Momentum Burst Screener | 必須 | - | - |
 | Stockbee Setup Fluency Trainer | 任意 | - | - |

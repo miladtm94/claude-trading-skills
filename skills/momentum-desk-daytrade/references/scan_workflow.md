@@ -1,0 +1,53 @@
+# Scan Workflow
+
+## Sessions
+
+| Session | Sydney time | Universe |
+|---|---|---|
+| ASX open + crypto | 9:40am weekdays (ASX opens 10:00am, staggered to ~10:10am) | ASX price-sensitive announcements since the prior close; pre-open movers; crypto top 30 by volume |
+| US pre-market + crypto | 8:50am New York (about 12:50am Sydney in AEDT) | US pre-market gappers with news, price > US$5, average volume > 1M shares; crypto top 30 |
+
+## Search Plan
+
+Send independent searches in the same turn. Use standard search mode first and extended mode only when results are thin or stale.
+
+1. Market: index futures, VIX, BTC/ETH, AUD/USD, economic calendar for the next six hours.
+2. Movers: "premarket gainers news", "ASX announcements price sensitive today", "top gainers ASX today".
+3. For each mover: the primary source (company announcement, exchange filing, Reuters/Bloomberg/AFR/MarketIndex). Fetch the page when the snippet lacks gap, price or volume.
+4. Crypto: coin-specific catalysts (listing, ETF flows, protocol upgrade, exchange news); funding and fear/greed for context.
+
+Prefer primary sources. A move with no company news is hype or a squeeze: reject it.
+
+## EP Analyzer Field Mapping
+
+`stockbee-episodic-pivot-analyzer` uses record fields before any price lookup, so web-sourced numbers can be passed directly. Leave out any field the sources do not state; never estimate one.
+
+| Event field | Meaning | Typical source |
+|---|---|---|
+| `symbol`, `event_date` | Ticker, news date (YYYY-MM-DD) | Announcement |
+| `catalyst_type` | `guidance_raise`, `fda_approval`, `earnings`, `m_and_a`, `regulatory_approval`, `major_contract`, `major_partnership`, `analyst_upgrade`, `product_launch`, `short_squeeze`, `story_theme` | Classify the news |
+| `headline`, `summary` | One line each | Announcement |
+| `gap_pct` | Open or pre-market price vs prior close, % | Pre-market quote |
+| `day_gain_pct` | Current vs prior close, % | Quote |
+| `volume`, `volume_ratio_50` | Volume so far and multiple of the 50-day average | Quote page |
+| `close`, `low` | Last price, session low | Quote page |
+| `close_location_pct` | Position of last price inside the day range, 0–100 | Compute from high/low/last |
+| `risk_pct_to_low` | (last − low) / last × 100 | Compute |
+| `dollar_volume`, `market_cap` | Liquidity context | Quote page |
+| `prior_20d_return_pct` | Neglect context (a flat or falling stock that gaps is stronger) | Chart page |
+
+The analyzer's liquidity thresholds are US-dollar based; for ASX names convert dollar volume to USD with the current AUD/USD rate before passing it.
+
+## Hard Filters (enforced by build_scan.py)
+
+- Up more than 20% already: reject (chasing)
+- US price < US$5 or ASX price < A$0.50: reject
+- EP state other than `ACTIONABLE_DAY1` / `DAY1_WATCH`: reject; a stock missing from the EP report: reject
+- Crypto regime score < 40 when measured: reject crypto
+- Momentum score below 4: reject
+- Stop wider than 0.7%, or net reward:risk after fees below 1: reject; 1–1.5 is CAUTION
+- At most three ranked; `DAY1_WATCH` confidence is capped at medium
+
+## Data Limitations to Report in `notes`
+
+Web search cannot see live VWAP, intraday higher lows or relative volume for most symbols. Say which of these were not verified, how old the newest price is, and which sources failed to load.
