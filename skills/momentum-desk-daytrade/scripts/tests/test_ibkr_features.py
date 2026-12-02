@@ -9,6 +9,8 @@ from pathlib import Path
 import pytest
 from ibkr_features import (
     build,
+    daily_stats,
+    parse_bars,
     parse_snapshot,
     round_tick,
     session_fraction,
@@ -113,8 +115,11 @@ def test_build_computes_ep_fields_and_levels():
     assert e["dollar_volume"] == pytest.approx(2_000_000 * 3.18 * 0.67, rel=1e-3)
     lv = levels[0]
     assert lv["orHigh"] == 3.22 and lv["orLow"] == 3.00
-    assert lv["entry"] == 3.23 and lv["target1"] == pytest.approx(3.27)
+    assert lv["entry"] == 3.23 and lv["orderType"] == "buy-stop"
     assert lv["stop"] < lv["vwap"] < lv["entry"]
+    risk = lv["entry"] - lv["stop"]
+    assert lv["target1"] == pytest.approx(lv["entry"] + 2 * risk, abs=0.011)
+    assert lv["partial1R"] == pytest.approx(lv["entry"] + risk, abs=0.011)
     assert lv["dataStatus"] == "REALTIME"
 
 
@@ -186,3 +191,28 @@ def test_end_to_end_through_ep_analyzer_and_build_scan(tmp_path):
         "CATALYST_WATCH",
         "REJECT",
     }
+
+
+def test_holding_above_opening_range_buys_now():
+    # NWL on 2 Dec 2026: OR high 6.60, VWAP 6.486, last 6.69
+    lv = suggest_levels({"or_high": 6.60, "vwap": 6.4859}, 6.69, "US")
+    assert lv["orderType"] == "market" and lv["entry"] == 6.69
+    assert lv["stop"] == 6.47 and lv["partial1R"] == 6.91 and lv["target1"] == 7.13
+
+
+def test_extended_open_waits_for_pullback():
+    lv = suggest_levels({"or_high": 10.0, "vwap": 10.2}, 10.8, "US")
+    assert lv["orderType"] == "limit" and lv["entry"] == 10.24
+    assert lv["stop"] == 10.18 and "Extended" in lv["levelNote"]
+
+
+def test_minimum_stop_distance():
+    lv = suggest_levels({"or_high": 10.0, "vwap": 9.99}, 10.0, "US")
+    assert lv["entry"] == 10.01 and lv["stop"] == 9.95
+
+
+def test_daily_file_with_close_and_volume_only():
+    d = daily()
+    slim = {k: d[k] for k in ("time", "close", "volume")}
+    full = daily_stats(parse_bars(d), OPEN_UTC)
+    assert daily_stats(parse_bars(slim), OPEN_UTC) == full

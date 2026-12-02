@@ -5,7 +5,7 @@ description: Run an intraday news-momentum scan for an Australia-based trader (A
 
 # Momentum Desk Daytrade
 
-Find at most three intraday setups where fresh, company-specific news is driving buying momentum, aiming for a quick ~1% gain with a stop of 0.7% or less, or report that there is no trade. This is a research and discipline workflow, not a signal service: never place, modify or cancel orders, never sign in to a broker, and never claim certainty. The trader places every order manually.
+Find the best one to three intraday setups where fresh, company-specific news is driving buying momentum. Each setup gets a structural stop (under VWAP, at most 4% away), a position sized so a stop-out costs the planned risk, half off at 1R and the rest at 2R, and a grade: A (full risk), B (half risk) or C (paper only). Always show the best setups that pass the hard filters; report "no trade" only when nothing passes them or when only C setups remain. This is a research and discipline workflow, not a signal service: never place, modify or cancel orders, never sign in to a broker, and never claim certainty. The trader places every order manually.
 
 ## When to Use
 
@@ -24,6 +24,18 @@ Find at most three intraday setups where fresh, company-specific news is driving
 - For publishing: the Momentum Desk artifact database tools (`db_get`, `db_write`, `db_list`) and its slug
 
 ## Workflow
+
+### Step 0: Replay the previous scan
+
+Replay the most recent scan of the *other* market, whose session has now closed (the ASX scan replays last night's US scan; the US scan replays today's ASX scan). Fetch `get_price_history` `FIVE_MINS` / `ONE_DAY` for each candidate with levels (use its `conid`; ASX with `exchange: "ASX"`), save `{conid: response}` as `work/replay_bars.json`, run:
+
+```bash
+python3 skills/momentum-desk-daytrade/scripts/replay_outcomes.py \
+  --scan-json work/prev_scan.json --intraday-json work/replay_bars.json \
+  --output work/outcomes.json
+```
+
+and write it to `outcomes/<scan id>` with `db_write` (`op: set`). These results are for calibrating the rules over weeks; never change rules after one day.
 
 ### Step 1: Load settings and check the circuit breaker
 
@@ -54,11 +66,11 @@ python3 skills/stockbee-episodic-pivot-analyzer/scripts/analyze_ep.py \
   --events-json work/events.json --output-dir reports/
 ```
 
-Only `ACTIONABLE_DAY1` and `DAY1_WATCH` may be ranked. `DELAYED_EP_WATCH` means do not chase Day 1. Crypto skips this step.
+The EP state sets the best grade a setup can get: `ACTIONABLE_DAY1` → A, `DAY1_WATCH` → B, `DELAYED_EP_WATCH` → B only for a pullback (limit) entry, otherwise C; `CATALYST_WATCH`, `REJECT` or not scored → C. Crypto skips this step.
 
 ### Step 5: Plan levels and build the scan
 
-For each surviving candidate set `entryTrigger`, `entry`, `stop` (technical level, at most 0.7% below entry), `target1` (about +1%), `invalidIf`, `risk`, `confidence`, `momentum` (1–5) and `broker` (ASX: "Betashares" when the stock is an ASX ETF or likely on Betashares Direct's list of 550+ shares, otherwise "IBKR"; US: "IBKR"; crypto: "Kraken"). Save `work/candidates.json`, then:
+For each surviving candidate set `entryTrigger`, `entry`, `stop` (technical level: one tick under VWAP, at least 0.5% and at most 4% below entry), `target1` (2R), `partial1R`, `orderType` (`buy-stop` below the opening-range high, `market` when holding up to 2% above it, `limit` for a pullback when extended), `invalidIf`, `risk`, `confidence`, `momentum` (1–5) and `broker`. With IBKR data `ibkr_features.py` fills the levels; leave them out of `candidates.json` unless research gives a better level (ASX: "Betashares" when the stock is an ASX ETF or likely on Betashares Direct's list of 550+ shares, otherwise "IBKR"; US: "IBKR"; crypto: "Kraken"). Save `work/candidates.json`, then:
 
 ```bash
 python3 skills/momentum-desk-daytrade/scripts/build_scan.py \
@@ -70,19 +82,20 @@ python3 skills/momentum-desk-daytrade/scripts/build_scan.py \
   --notes "<data limitations>" --output work/scan.json
 ```
 
-The script applies the hard filters, sizes every plan with AU broker fees (`references/broker_fees_au.md`), rejects anything whose net reward:risk after fees is below 1, ranks at most three, and validates the document. Never hand-edit ranks; change inputs and rerun.
+The script applies the hard filters (up >20%, penny stock, momentum below 3, no levels, stop over `maxStopPct`, net reward:risk after fees below 1, crypto regime below 40), grades the rest A/B/C, sizes each plan for its grade with AU broker fees (`references/broker_fees_au.md`), downgrades to C any B plan whose half size no longer clears fees, ranks at most three (A before B before C), adds the management line, and validates the document. Never hand-edit ranks or grades, and do not add a `rejectReason` for "already moved": the level logic handles that with a market or pullback entry. Change inputs and rerun.
 
 ### Step 6: Publish
 
-Write `work/scan.json` to `scans/<YYYY-MM-DD Sydney date>-<asx|us>` with `db_write` (`op: set`; pass `ifVersion` if the document exists). Finish with the notification text, one line per ranked setup and nothing else:
+Write `work/scan.json` to `scans/<YYYY-MM-DD Sydney date>-<asx|us>` with `db_write` (`op: set`; pass `ifVersion` if the document exists). Finish with the notification text, one line per ranked setup and nothing else. The order word follows `orderType`: `buy above` (buy-stop), `buy now near` (market), `limit buy at` (limit). Grade C lines start with `PAPER` instead of `SETUP`:
 
 ```
-SETUP 1 · SLX (ASX) · buy above 3.23 · stop 3.09 · target 3.27 · net R:R 1.6 · data real-time
-SETUP 2 · ...
+SETUP 1 · SLX (ASX) · grade A · buy above 3.23 · stop 3.09 · half at 3.37 · target 3.51 · net R:R 1.8 · data real-time
+SETUP 2 · NWL (US) · grade B half size · buy now near 6.69 · stop 6.47 · half at 6.91 · target 7.13 · net R:R 1.6 · data real-time
+PAPER 3 · IRWD (US) · grade C · ...
 Open Momentum Desk → Plan before entering. Research only.
 ```
 
-or, when nothing qualifies: `No trade (<session>): <one-line reason>`.
+When there is no A or B setup: `No trade (<session>): <one-line reason>`, followed by the PAPER lines if any.
 
 ### Weekly review
 
@@ -99,6 +112,7 @@ python3 skills/momentum-desk-daytrade/scripts/plan_trade.py \
 ## Output
 
 - `scans/<date>-<session>` document (schema: `references/momentum_desk_schema.md`)
+- `outcomes/<scan id>` replay of the previous scan (`replay_outcomes.py`)
 - `reports/momentum_desk_review_<date>.json` and `.md`
 - `reports/stockbee_episodic_pivot_<timestamp>.json` from Step 4
 

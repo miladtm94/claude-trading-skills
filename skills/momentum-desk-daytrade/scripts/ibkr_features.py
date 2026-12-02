@@ -41,6 +41,8 @@ SESSIONS = {
 }
 OPENING_RANGE_MIN = 15
 MAX_CHASE_PCT = 2.0
+MIN_STOP_PCT = 0.5
+TARGET_R = 2.0
 
 
 def fnum(value: Any) -> float | None:
@@ -79,17 +81,24 @@ def parse_snapshot(entry: dict[str, Any] | None) -> dict[str, Any]:
 
 
 def parse_bars(resp: dict[str, Any] | None) -> list[dict[str, Any]]:
+    """Bars from an IBKR price-history response.
+
+    Daily statistics only use close and volume, so a daily file may carry just
+    ``time``, ``close`` and ``volume``; missing open/high/low then fall back to the
+    close. Intraday files must keep all fields because levels use them.
+    """
     if not isinstance(resp, dict) or not resp.get("time"):
         return []
     out = []
     for i, t in enumerate(resp["time"]):
         try:
+            close = float(resp["close"][i])
             bar = {
                 "t": parse_ts(t),
-                "o": float(resp["open"][i]),
-                "h": float(resp["high"][i]),
-                "l": float(resp["low"][i]),
-                "c": float(resp["close"][i]),
+                "o": float(resp["open"][i]) if "open" in resp else close,
+                "h": float(resp["high"][i]) if "high" in resp else close,
+                "l": float(resp["low"][i]) if "low" in resp else close,
+                "c": close,
                 "v": float(resp["volume"][i]),
             }
         except (KeyError, IndexError, TypeError, ValueError):
@@ -156,29 +165,58 @@ def round_tick(price: float, market: str, up: bool) -> float:
     return round(steps * t, 4)
 
 
-def suggest_levels(lv: dict[str, Any], last: float | None, market: str) -> dict[str, Any]:
-    """Opening-range breakout with a VWAP stop; build_scan.py applies the 0.7% rule."""
+def suggest_levels(
+    lv: dict[str, Any], last: float | None, market: str, target_r: float = TARGET_R
+) -> dict[str, Any]:
+    """Pick the long setup from where price sits against the opening range and VWAP.
+
+    - Below the opening-range high: buy-stop one tick above it (breakout).
+    - Up to MAX_CHASE_PCT above it and holding VWAP: buy now (continuation).
+    - Further above it: limit order on a pullback to the OR high or just above VWAP.
+    The stop goes one tick under VWAP (at least MIN_STOP_PCT below entry so one
+    tick of noise cannot hit it); build_scan.py enforces the maximum stop and
+    sizes the position so a stop-out costs the planned risk. Targets are R
+    multiples: half off at 1R, the rest at ``target_r``.
+    """
     out: dict[str, Any] = {"entry": None, "stop": None, "target1": None, "levelNote": ""}
     orh, vwap = lv.get("or_high"), lv.get("vwap")
     if orh is None or vwap is None or last is None:
         out["levelNote"] = "No intraday bars yet: levels need the opening range."
         return out
-    entry = round_tick(orh + tick(orh, market), market, up=True)
-    if last > entry * (1 + MAX_CHASE_PCT / 100):
-        out["levelNote"] = f"Extended {((last / entry) - 1) * 100:.1f}% above the opening range."
-    if vwap >= entry:
+    if last <= vwap:
         out["levelNote"] = "Price below VWAP: no long setup."
         return out
-    stop = round_tick(vwap - tick(vwap, market), market, up=False)
+    trigger = round_tick(orh + tick(orh, market), market, up=True)
+    if last < trigger:
+        entry, order, setup = trigger, "buy-stop", "15-min opening-range breakout"
+        how = f"Buy-stop at {entry:g}: break above opening-range high {orh:g} while above VWAP"
+    elif last <= trigger * (1 + MAX_CHASE_PCT / 100):
+        entry = round_tick(last, market, up=True)
+        order, setup = "market", "holding above the opening range"
+        how = f"Buy now near {entry:g} while it holds above opening-range high {orh:g} and VWAP"
+    else:
+        entry = max(trigger, round_tick(vwap * 1.003, market, up=True))
+        order, setup = "limit", "pullback after an extended open"
+        ext = (last / trigger - 1) * 100
+        out["levelNote"] = f"Extended {ext:.1f}% above the opening range: wait for the pullback."
+        how = f"Limit buy at {entry:g} on a pullback that holds VWAP; do not chase {last:g}"
+    vwap_stop = round_tick(vwap - tick(vwap, market), market, up=False)
+    min_stop = round_tick(entry * (1 - MIN_STOP_PCT / 100), market, up=False)
+    stop = min(vwap_stop, min_stop)
+    risk = entry - stop
+    if risk <= 0:
+        out["levelNote"] = "No room between entry and VWAP for a stop."
+        return out
     out.update(
         {
             "entry": entry,
             "stop": stop,
-            "target1": round_tick(entry * 1.01, market, up=True),
-            "entryTrigger": f"Break above opening-range high {orh:g} while holding above VWAP "
-            f"{vwap:.3f}",
+            "partial1R": round_tick(entry + risk, market, up=True),
+            "target1": round_tick(entry + target_r * risk, market, up=True),
+            "orderType": order,
+            "entryTrigger": how,
             "invalidIf": f"Trades back below VWAP {vwap:.3f} or the market turns down",
-            "setup": "15-min opening-range breakout",
+            "setup": setup,
         }
     )
     return out
@@ -192,6 +230,7 @@ def build(
     session: str,
     now: datetime,
     audusd: float,
+    target_r: float = TARGET_R,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     open_dt, _ = session_bounds(session, now)
     frac = session_fraction(session, now)
@@ -257,7 +296,7 @@ def build(
             "vwap": round(lv["vwap"], 4) if lv.get("vwap") else None,
             "sessionFraction": round(frac, 3),
         }
-        lvl.update(suggest_levels(lv, last, market))
+        lvl.update(suggest_levels(lv, last, market, target_r))
         if lvl["dataStatus"] not in ("REALTIME",):
             lvl["levelNote"] = (
                 lvl["levelNote"] + " Data is not real-time; recheck levels."
@@ -274,6 +313,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--daily-json", required=True)
     p.add_argument("--intraday-json")
     p.add_argument("--audusd", type=float, default=0.67)
+    p.add_argument("--target-r", type=float, default=TARGET_R, help="final target in R")
     p.add_argument("--now", help="ISO time; default now")
     p.add_argument("--events-out", required=True)
     p.add_argument("--levels-out", required=True)
@@ -302,6 +342,7 @@ def main(argv: list[str] | None = None) -> int:
             args.session,
             now,
             args.audusd,
+            args.target_r,
         )
     except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)

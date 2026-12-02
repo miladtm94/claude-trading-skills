@@ -16,7 +16,7 @@ Use `max_results` 15. Results carry `contract_id` and the ticker in `contract_de
 ## Prices
 
 1. One batch `get_price_snapshot` call: `contract_id_exs` = `["<conid>@ASX", ...]` (use `@SMART` for US), `market_data_names` = `["last", "prior_close", "open", "high", "low", "volume", "change", "top_status"]` (8 fields → at most 12 contracts per call). Save the response as `work/snap.json`.
-2. Per candidate (at most 6): `get_price_history` with `step: ONE_DAY`, `step_count: 60`, `outside_rth: false`, and for ASX `exchange: "ASX"`. Save `{"<conid>": <response>, ...}` as `work/daily.json`.
+2. Per candidate (at most 6): `get_price_history` with `step: ONE_DAY`, `step_count: 53`, `outside_rth: false`, and for ASX `exchange: "ASX"`. Save `{"<conid>": {"time", "close", "volume"}, ...}` as `work/daily.json` (only those three arrays are needed).
 3. Per candidate: `get_price_history` with `step: FIVE_MINS`, `period: ONE_DAY`, `outside_rth: false`. Save as `work/intraday.json`.
 4. Write `work/cands.json`: `[{"symbol", "conid", "exchange", "market", "catalyst_type", "headline", "summary", "event_date", "sourceUrl"}]`.
 5. Run:
@@ -31,7 +31,7 @@ Use `max_results` 15. Results carry `contract_id` and the ticker in `contract_de
 
 - `gap_pct` (open vs prior close), `day_gain_pct`, `close_location_pct`, `risk_pct_to_low`, `dollar_volume` in USD, `prior_20d_return_pct`
 - `volume_ratio_50`: volume so far ÷ (50-day average × fraction of the session elapsed). Volume is front-loaded after the open, so treat values below 3 as weak.
-- Levels: 15-minute opening-range high and low, session VWAP; suggested entry one tick above the opening-range high, stop one tick below VWAP, target +1%, rounded to ASX or US ticks. `build_scan.py` rejects the setup when that stop is more than 0.7% below entry.
+- Levels: 15-minute opening-range high and low, session VWAP. Entry is a buy-stop one tick above the opening-range high; when price already holds up to 2% above it, buy now at the last price; further above, a limit on a pullback to the OR high or just above VWAP. Stop one tick below VWAP and at least 0.5% below entry; `partial1R` and `target1` (2R, `--target-r`) are rounded to ASX or US ticks. `build_scan.py` rejects stops wider than `maxStopPct` (4%).
 
 ## Data Status
 

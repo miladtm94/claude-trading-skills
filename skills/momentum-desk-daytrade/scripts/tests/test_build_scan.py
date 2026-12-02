@@ -64,30 +64,58 @@ def test_ranks_best_three_by_ep_state_then_score(s):
     assert aaa["confidence"] == "medium"  # DAY1_WATCH capped
 
 
-def test_ep_states_that_must_not_be_chased(s):
+def test_weak_ep_states_become_paper_only(s):
     report = {"results": [ep("AAA", "DELAYED_EP_WATCH", 80), ep("BBB", "CATALYST_WATCH", 60)]}
     doc = build("x", {}, [cand("AAA"), cand("BBB"), cand("CCC")], s, ep_report=report)
-    reasons = {c["symbol"]: c["rejectReason"] for c in doc["candidates"]}
-    assert "DELAYED_EP_WATCH" in reasons["AAA"]
-    assert "CATALYST_WATCH" in reasons["BBB"]
-    assert "Not scored" in reasons["CCC"]
-    assert doc["noTrade"] is True and doc["noTradeReason"]
+    by = {c["symbol"]: c for c in doc["candidates"]}
+    assert {by[x]["grade"] for x in ("AAA", "BBB", "CCC")} == {"C"}
+    assert any("DELAYED_EP_WATCH" in n for n in by["AAA"]["gradeNotes"])
+    assert any("Not scored" in n for n in by["CCC"]["gradeNotes"])
+    assert all(by[x]["rank"] for x in ("AAA", "BBB", "CCC"))
+    assert doc["noTrade"] is True and "paper" in doc["noTradeReason"]
+
+
+def test_delayed_ep_with_pullback_entry_is_b(s):
+    report = {"results": [ep("AAA", "DELAYED_EP_WATCH", 80)]}
+    doc = build("x", {}, [cand("AAA", orderType="limit")], s, ep_report=report)
+    assert doc["candidates"][0]["grade"] == "B" and doc["noTrade"] is False
+
+
+def test_grades_and_sizes(s):
+    report = {"results": [ep("AAA", "ACTIONABLE_DAY1", 90), ep("BBB", "DAY1_WATCH", 85)]}
+    doc = build("x", {}, [cand("AAA"), cand("BBB")], s, ep_report=report)
+    by = {c["symbol"]: c for c in doc["candidates"]}
+    assert by["AAA"]["grade"] == "A" and by["AAA"]["sizeLabel"] == "full size"
+    assert by["BBB"]["grade"] == "B" and by["BBB"]["confidence"] == "medium"
+    assert by["BBB"]["plan"]["qty"] == pytest.approx(by["AAA"]["plan"]["qty"] / 2, abs=1)
+    assert "Sell half" in by["AAA"]["management"]
+    assert doc["rules"]["maxStopPct"] == 4.0
+
+
+def test_risk_off_delayed_data_and_momentum_cap_at_b(s):
+    report = {"results": [ep(x, "ACTIONABLE_DAY1", 90) for x in ("AAA", "BBB", "CCC")]}
+    cands = [cand("AAA"), cand("BBB", dataStatus="DELAYED"), cand("CCC", momentum=3)]
+    doc = build("x", {"mood": "risk-off"}, cands[:1], s, ep_report=report)
+    assert doc["candidates"][0]["grade"] == "B"
+    doc = build("x", {}, cands, s, ep_report=report)
+    by = {c["symbol"]: c["grade"] for c in doc["candidates"]}
+    assert by == {"AAA": "A", "BBB": "B", "CCC": "B"}
 
 
 def test_hard_filters(s):
     cands = [
         cand("UP", changePct=25),
         cand("PENNY", market="US", broker="IBKR", priceAtScan=3),
-        cand("WIDE", stop=9.8),
-        cand("WEAK", momentum=3),
+        cand("WIDE", stop=9.5),
+        cand("WEAK", momentum=2),
         cand("NOLEV", entry=None),
     ]
     doc = build("x", {}, cands, s)
     reasons = {c["symbol"]: c["rejectReason"] for c in doc["candidates"]}
     assert "chasing" in reasons["UP"]
     assert "Penny" in reasons["PENNY"]
-    assert "max 0.7%" in reasons["WIDE"]
-    assert "below 4" in reasons["WEAK"]
+    assert "max 4.0%" in reasons["WIDE"]
+    assert "below 3" in reasons["WEAK"]
     assert "levels" in reasons["NOLEV"]
 
 
@@ -263,3 +291,16 @@ def test_asx_defaults_to_betashares_and_ibkr_when_named(s):
     by = {c["symbol"]: c for c in doc["candidates"]}
     assert by["AAA"]["broker"] == "Betashares" and by["AAA"]["plan"]["fees_round_trip"] == 0
     assert by["BBB"]["plan"]["fees_round_trip"] >= 12.0  # IBKR ASX minimum A$6 per side
+
+
+def test_half_size_that_fails_fees_drops_to_paper():
+    # Tiny US account on IBKR fixed: US$1 minimum per order swamps a half-size plan.
+    s = Settings(account=1000, riskPct=1, audusd=0.67, ibkrPlan="fixed")
+    report = {"results": [ep("NWL", "DAY1_WATCH", 80)]}
+    c = cand(
+        "NWL", market="US", broker="IBKR", entry=6.69, stop=6.47, target1=7.13, priceAtScan=6.69
+    )
+    doc = build("x", {}, [c], s, ep_report=report)
+    nwl = doc["candidates"][0]
+    assert nwl["grade"] == "C" and any("Paper only" in n for n in nwl["gradeNotes"])
+    assert doc["noTrade"] is True

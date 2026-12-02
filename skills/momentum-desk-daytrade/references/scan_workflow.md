@@ -38,15 +38,12 @@ Prefer primary sources. A move with no company news is hype or a squeeze: reject
 
 The analyzer's liquidity thresholds are US-dollar based; for ASX names convert dollar volume to USD with the current AUD/USD rate before passing it.
 
-## Hard Filters (enforced by build_scan.py)
+## Hard Filters and Grades (enforced by build_scan.py)
 
-- Up more than 20% already: reject (chasing)
-- US price < US$5 or ASX price < A$0.50: reject
-- EP state other than `ACTIONABLE_DAY1` / `DAY1_WATCH`: reject; a stock missing from the EP report: reject
-- Crypto regime score < 40 when measured: reject crypto
-- Momentum score below 4: reject
-- Stop wider than 0.7%, or net reward:risk after fees below 1: reject; 1–1.5 is CAUTION
-- At most three ranked; `DAY1_WATCH` confidence is capped at medium
+- Hard filters (removed entirely): up more than 20%; US price < US$5 or ASX price < A$0.50; momentum below 3; no levels (for example price below VWAP); stop wider than `maxStopPct` (4%); net reward:risk after fees below 1; crypto regime < 40 when measured
+- Everything else is graded A (full risk), B (half risk) or C (paper only); see `intraday_rules.md`
+- At most three ranked, A before B before C; "no trade" only when no A or B setup is ranked
+- Do not reject a name for having already moved past its trigger; `ibkr_features.py` gives it a market or pullback entry instead
 
 ## Data Limitations to Report in `notes`
 

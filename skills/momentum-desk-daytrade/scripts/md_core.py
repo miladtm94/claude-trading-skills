@@ -29,6 +29,9 @@ STATE_PRIORITY = {
     "REJECT": 4,
 }
 RANKABLE_EP_STATES = {"ACTIONABLE_DAY1", "DAY1_WATCH"}
+# Grade -> fraction of the normal risk budget. C setups are paper-only (sized at
+# half risk so the plan shows realistic numbers, but never meant to be placed).
+GRADE_RISK = {"A": 1.0, "B": 0.5, "C": 0.5}
 
 
 @dataclass
@@ -46,8 +49,9 @@ class Settings:
     slipPct: float = 0.05
     krakenTier: str = "t1"
     ibkrPlan: str = "fixed"
-    maxStopPct: float = 0.7
+    maxStopPct: float = 4.0  # structural stops (VWAP / opening range); size shrinks instead
     minNetRR: float = 1.5
+    targetR: float = 2.0  # final target as a multiple of the entry-to-stop risk
 
     @classmethod
     def from_dict(cls, data: dict[str, Any] | None) -> Settings:
@@ -155,6 +159,7 @@ def plan_trade(
     symbol: str = "",
     entry_kind: str = "maker",
     locked: bool = False,
+    risk_mult: float = 1.0,
 ) -> Plan:
     """Size a long intraday trade and decide GO / CAUTION / SKIP.
 
@@ -177,7 +182,7 @@ def plan_trade(
     if broker != "kraken":
         entry_kind = "taker"
     fx = s.audusd if ccy == "USD" else 1.0
-    budget = s.account * s.riskPct / 100.0 * fx
+    budget = s.account * s.riskPct / 100.0 * fx * max(0.0, min(1.0, risk_mult))
     cash = s.account * fx
     fractional = broker == "kraken"
 
@@ -218,8 +223,8 @@ def plan_trade(
     if win["gross"] > 0 and (win["fees"] + win["slip"]) / win["gross"] > 0.4:
         share = (win["fees"] + win["slip"]) / win["gross"] * 100
         p.warns.append(f"Fees and slippage eat {share:.0f}% of the gross gain.")
-    if p.target_pct > 2.5:
-        p.warns.append(f"Target is {p.target_pct:.1f}% away: far for a quick momentum trade.")
+    if p.target_pct > 8:
+        p.warns.append(f"Target is {p.target_pct:.1f}% away: far for one session.")
     if locked:
         p.fails.append("Circuit breaker is on: no new trades.")
     p.verdict = "SKIP" if p.fails else ("CAUTION" if p.warns else "GO")

@@ -80,9 +80,20 @@ class TestPlan:
         assert p.value <= s.account + 1e-9
 
     def test_wide_stop_is_skip(self, s):
-        p = plan_trade("betashares", 10.0, 9.90, 10.30, s)
+        p = plan_trade("betashares", 10.0, 9.50, 11.00, s)
         assert p.verdict == "SKIP"
-        assert any("max 0.7%" in f for f in p.fails)
+        assert any("max 4.0%" in f for f in p.fails)
+
+    def test_structural_stop_sizes_down_instead_of_skipping(self, s):
+        tight = plan_trade("betashares", 10.0, 9.96, 10.08, s)
+        wide = plan_trade("betashares", 10.0, 9.80, 10.40, s)
+        assert wide.verdict == "GO" and wide.qty < tight.qty
+        assert -wide.net_loss <= s.account * s.riskPct / 100 + 1e-6
+
+    def test_risk_mult_halves_size(self, s):
+        full = plan_trade("betashares", 10.0, 9.80, 10.40, s)
+        half = plan_trade("betashares", 10.0, 9.80, 10.40, s, risk_mult=0.5)
+        assert half.qty == pytest.approx(full.qty / 2, abs=1)
 
     def test_bad_levels(self, s):
         assert plan_trade("betashares", 10.0, 10.5, 11.0, s).verdict == "SKIP"

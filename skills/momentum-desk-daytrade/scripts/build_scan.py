@@ -27,15 +27,17 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from md_core import RANKABLE_EP_STATES, STATE_PRIORITY, Settings, plan_trade  # noqa: E402
+from md_core import GRADE_RISK, STATE_PRIORITY, Settings, plan_trade  # noqa: E402
 
 MARKETS = {"ASX": "ASX", "US": "US", "CRYPTO": "Crypto"}
 DEFAULT_BROKER = {"ASX": "Betashares", "US": "IBKR", "Crypto": "Kraken"}
-EP_STATE_REASON = {
-    "DELAYED_EP_WATCH": "EP analyzer: DELAYED_EP_WATCH - do not chase Day 1; watch for a pullback.",
+EP_STATE_NOTE = {
+    "DAY1_WATCH": "EP analyzer: DAY1_WATCH (half size).",
+    "DELAYED_EP_WATCH": "EP analyzer: DELAYED_EP_WATCH - only the pullback entry is valid.",
     "CATALYST_WATCH": "EP analyzer: CATALYST_WATCH - price/volume has not confirmed the news.",
-    "REJECT": "EP analyzer: REJECT - catalyst or price action too weak.",
+    "REJECT": "EP analyzer: REJECT - catalyst or price action weak.",
 }
+GRADE_LABEL = {"A": "full size", "B": "half size", "C": "paper only"}
 CRYPTO_MIN_REGIME = 40.0
 MAX_RANKED = 3
 
@@ -91,11 +93,20 @@ def normalise(c: dict[str, Any]) -> dict[str, Any]:
     c["symbol"] = str(c.get("symbol", "")).strip().upper()
     c["market"] = MARKETS.get(str(c.get("market", "")).strip().upper(), "US")
     c.setdefault("broker", DEFAULT_BROKER[c["market"]])
-    c.setdefault("timeStopMin", 60)
+    c.setdefault("timeStopMin", 90)
     url = c.get("sourceUrl")
     if url is not None and not (isinstance(url, str) and url.startswith("https://")):
         c["sourceUrl"] = None
-    for key in ("priceAtScan", "changePct", "relVol", "momentum", "entry", "stop", "target1"):
+    for key in (
+        "priceAtScan",
+        "changePct",
+        "relVol",
+        "momentum",
+        "entry",
+        "stop",
+        "target1",
+        "partial1R",
+    ):
         if key in c:
             c[key] = num(c[key])
     if c.get("target1") is None and num(c.get("target")) is not None:
@@ -104,13 +115,10 @@ def normalise(c: dict[str, Any]) -> dict[str, Any]:
     return c
 
 
-def first_rejection(
-    c: dict[str, Any],
-    ep: dict[str, Any] | None,
-    regime: float | None,
-    s: Settings,
-    ep_required: bool = False,
+def hard_rejection(
+    c: dict[str, Any], regime: float | None, s: Settings
 ) -> tuple[str | None, dict[str, Any] | None]:
+    """Reasons that remove a setup entirely (never shown as a pick, not even on paper)."""
     if c.get("rejectReason"):
         return c["rejectReason"], None
     change, price = c.get("changePct"), c.get("priceAtScan")
@@ -120,23 +128,63 @@ def first_rejection(
         (c["market"] == "US" and price < 5) or (c["market"] == "ASX" and price < 0.5)
     ):
         return "Penny stock: below the minimum price.", None
-    if c["market"] != "Crypto" and ep is None and ep_required:
-        return "Not scored by the EP analyzer.", None
-    if c["market"] != "Crypto" and ep is not None and ep.get("state") not in RANKABLE_EP_STATES:
-        return EP_STATE_REASON.get(ep.get("state"), f"EP analyzer state {ep.get('state')}."), None
     if c["market"] == "Crypto" and regime is not None and regime < CRYPTO_MIN_REGIME:
         return f"Crypto regime risk-off (score {regime:.0f}/100).", None
-    if c.get("momentum") is not None and c["momentum"] < 4:
-        return f"Momentum {c['momentum']:.0f}/5 is below 4.", None
+    if c.get("momentum") is not None and c["momentum"] < 3:
+        return f"Momentum {c['momentum']:.0f}/5 is below 3.", None
     if None in (c.get("entry"), c.get("stop"), c.get("target1")):
-        return "No entry/stop/target levels.", None
+        return c.get("levelNote") or "No entry/stop/target levels.", None
     plan = plan_trade(broker_key(c), c["entry"], c["stop"], c["target1"], s, symbol=c["symbol"])
     if plan.verdict == "SKIP":
         return plan.fails[0], plan.to_dict()
     return None, plan.to_dict()
 
 
-LEVEL_FIELDS = ("entry", "stop", "target1", "entryTrigger", "invalidIf", "setup")
+def grade(
+    c: dict[str, Any],
+    ep: dict[str, Any] | None,
+    plan: dict[str, Any],
+    ep_report_present: bool,
+    mood: str | None,
+) -> tuple[str, list[str]]:
+    """A = take at full risk, B = half risk, C = paper only. Returns grade and why."""
+    caps: list[tuple[str, str]] = []
+    if c["market"] != "Crypto":
+        state = ep.get("state") if ep else None
+        if ep is None:
+            if ep_report_present:
+                caps.append(("C", "Not scored by the EP analyzer."))
+            else:
+                caps.append(("B", "No EP analyzer check."))
+        elif state == "DAY1_WATCH":
+            caps.append(("B", EP_STATE_NOTE[state]))
+        elif state == "DELAYED_EP_WATCH":
+            pullback = c.get("orderType") == "limit"
+            caps.append(("B" if pullback else "C", EP_STATE_NOTE[state]))
+        elif state != "ACTIONABLE_DAY1":
+            caps.append(("C", EP_STATE_NOTE.get(state, f"EP analyzer state {state}.")))
+    if c.get("momentum") is not None and c["momentum"] < 4:
+        caps.append(("B", f"Momentum {c['momentum']:.0f}/5."))
+    if plan.get("verdict") == "CAUTION":
+        caps.append(("B", plan["warns"][0] if plan.get("warns") else "Plan verdict CAUTION."))
+    if c.get("dataStatus") not in (None, "REALTIME"):
+        caps.append(("B", "Prices are delayed."))
+    if str(mood or "").lower() == "risk-off":
+        caps.append(("B", "Market is risk-off."))
+    g = max([cap for cap, _ in caps] + ["A"])
+    return g, [why for cap, why in caps]
+
+
+LEVEL_FIELDS = (
+    "entry",
+    "stop",
+    "target1",
+    "partial1R",
+    "orderType",
+    "entryTrigger",
+    "invalidIf",
+    "setup",
+)
 
 
 def merge_levels(candidates: list[dict[str, Any]], levels: Any) -> list[dict[str, Any]]:
@@ -160,6 +208,8 @@ def merge_levels(candidates: list[dict[str, Any]], levels: Any) -> list[dict[str
                 if c.get(dst) is None and lv.get(src) is not None:
                     c[dst] = lv[src]
             c["dataStatus"] = lv.get("dataStatus")
+            if lv.get("conid") and not c.get("conid"):
+                c["conid"] = lv["conid"]
             if lv.get("levelNote"):
                 c["levelNote"] = lv["levelNote"]
         out.append(c)
@@ -181,6 +231,7 @@ def build(
     candidates = merge_levels(candidates, levels)
     eps = ep_index(ep_report)
     regime, zone = crypto_regime(regime_report)
+    mood = (market or {}).get("mood")
     passed, rejected = [], []
     for raw in candidates:
         c = normalise(raw)
@@ -191,30 +242,42 @@ def build(
             c["epState"] = ep.get("state")
             c["epType"] = ep.get("ep_type")
             c["epScore"] = num(ep.get("composite_score"))
-        reason, plan = first_rejection(c, ep, regime, s, ep_required=bool(eps))
-        if plan:
-            c["plan"] = {
-                k: plan[k]
-                for k in (
-                    "verdict",
-                    "net_rr",
-                    "breakeven_win_rate",
-                    "stop_pct",
-                    "fees_round_trip",
-                    "currency",
-                )
-            }
+        reason, plan = hard_rejection(c, regime, s)
         if reason:
-            c["rank"], c["rejectReason"] = None, reason
+            if plan:
+                c["plan"] = plan_summary(plan)
+            c["rank"], c["grade"], c["rejectReason"] = None, None, reason
             rejected.append(c)
-        else:
-            if c.get("confidence") == "high" and (
-                c.get("epState") == "DAY1_WATCH" or c.get("dataStatus") not in (None, "REALTIME")
-            ):
-                c["confidence"] = "medium"
-            passed.append(c)
+            continue
+        g, why = grade(c, ep, plan, bool(eps), mood)
+        sized = sized_plan(c, s, g)
+        if sized["verdict"] == "SKIP" and g != "C":
+            why.append(f"At {GRADE_LABEL[g]}: {sized['fails'][0]} Paper only.")
+            g, sized = "C", sized_plan(c, s, "C")
+        if sized["qty"] <= 0:
+            c["plan"] = plan_summary(sized)
+            c["rank"], c["grade"], c["rejectReason"] = None, None, sized["fails"][0]
+            rejected.append(c)
+            continue
+        c["grade"], c["gradeNotes"], c["sizeLabel"] = g, why, GRADE_LABEL[g]
+        c["plan"] = plan_summary(sized)
+        if c.get("partial1R") is None:
+            risk = c["entry"] - c["stop"]
+            c["partial1R"] = round(c["entry"] + risk, 4)
+        c["management"] = (
+            f"Sell half at {c['partial1R']:g} (1R) and move the stop to entry; "
+            f"sell the rest at {c['target1']:g} or if it closes a 5-min bar below VWAP; "
+            f"exit if 1R hasn't come within {c['timeStopMin']:.0f} minutes; "
+            "out by 15 minutes before the close."
+        )
+        if g != "A" and c.get("confidence") == "high":
+            c["confidence"] = "medium"
+        if g == "C":
+            c["confidence"] = "low"
+        passed.append(c)
     passed.sort(
         key=lambda c: (
+            c["grade"],
             STATE_PRIORITY.get(c.get("epState"), 5),
             -(c.get("epScore") or 0),
             -(c.get("momentum") or 0),
@@ -227,9 +290,13 @@ def build(
         else:
             c["rank"], c["rejectReason"] = None, "Outside the top 3."
     ranked = [c for c in passed if c["rank"]]
-    if not ranked and not no_trade_reason:
-        reasons = [c["rejectReason"] for c in rejected[:3]]
-        no_trade_reason = ("Nothing passed the filters. " + " ".join(reasons)).strip()
+    tradable = [c for c in ranked if c["grade"] in ("A", "B")]
+    if not tradable and not no_trade_reason:
+        if ranked:
+            no_trade_reason = "No A or B setup: the picks below are paper-only (grade C)."
+        else:
+            reasons = [c["rejectReason"] for c in rejected[:3]]
+            no_trade_reason = ("Nothing passed the hard filters. " + " ".join(reasons)).strip()
     market = dict(market or {})
     if regime is not None:
         items = list(market.get("items") or [])
@@ -240,18 +307,54 @@ def build(
         "session": session,
         "market": market,
         "fx": {"AUDUSD": s.audusd},
-        "noTrade": not ranked,
-        "noTradeReason": None if ranked else no_trade_reason,
+        "noTrade": not tradable,
+        "noTradeReason": None if tradable else no_trade_reason,
         "candidates": ranked + [c for c in passed if not c["rank"]] + rejected,
         "notes": notes,
+        "rules": {
+            "maxStopPct": s.maxStopPct,
+            "targetR": s.targetR,
+            "riskPct": s.riskPct,
+            "gradeRisk": GRADE_RISK,
+        },
         "pipeline": {
             "skill": "momentum-desk-daytrade",
+            "rulesVersion": 2,
             "epAnalyzer": bool(eps),
             "cryptoRegime": regime,
         },
     }
     validate(doc)
     return doc
+
+
+def sized_plan(c: dict[str, Any], s: Settings, g: str) -> dict[str, Any]:
+    return plan_trade(
+        broker_key(c),
+        c["entry"],
+        c["stop"],
+        c["target1"],
+        s,
+        symbol=c["symbol"],
+        risk_mult=GRADE_RISK[g],
+    ).to_dict()
+
+
+def plan_summary(plan: dict[str, Any]) -> dict[str, Any]:
+    keys = (
+        "verdict",
+        "net_rr",
+        "breakeven_win_rate",
+        "stop_pct",
+        "target_pct",
+        "fees_round_trip",
+        "currency",
+        "qty",
+        "value",
+        "net_win",
+        "net_loss",
+    )
+    return {k: plan[k] for k in keys if k in plan}
 
 
 def validate(doc: dict[str, Any]) -> None:
@@ -264,6 +367,8 @@ def validate(doc: dict[str, Any]) -> None:
     for c in doc["candidates"]:
         if c.get("rank") and None in (c.get("entry"), c.get("stop"), c.get("target1")):
             raise ValueError(f"ranked candidate {c['symbol']} lacks levels")
+        if c.get("rank") and c.get("grade") not in ("A", "B", "C"):
+            raise ValueError(f"ranked candidate {c['symbol']} lacks a grade")
         url = c.get("sourceUrl")
         if url and not str(url).startswith("https://"):
             raise ValueError(f"non-https source for {c['symbol']}")
@@ -311,7 +416,7 @@ def main(argv: list[str] | None = None) -> int:
     Path(args.output).write_text(
         json.dumps(doc, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
-    ranked = [c["symbol"] for c in doc["candidates"] if c.get("rank")]
+    ranked = [f"{c['symbol']} ({c['grade']})" for c in doc["candidates"] if c.get("rank")]
     print(f"wrote {args.output}: {'ranked ' + ', '.join(ranked) if ranked else 'no trade'}")
     return 0
 
