@@ -5,7 +5,7 @@ The Momentum Desk app is a Claude artifact with a document database. Collections
 | Path | Written by | Read by |
 |---|---|---|
 | `settings/main` | App (Rules screen) | Scans, reviews |
-| `scans/<YYYY-MM-DD>-<asx\|us>` | Scheduled scans (`build_scan.py` output) | App Scan tab |
+| `scans/<YYYY-MM-DD>-<asxpre\|asx\|asx2\|uspre\|us\|us2>` | Scheduled scans (`build_scan.py` output); `phase` is `preopen` or `open`, and pre-open scans carry a `watchlist` | App Scan tab |
 | `journal/<id>` | App (Plan → Log trade; Journal → Close) | Reviews |
 | `reviews/<YYYY-MM-DD>` | Weekly review (`review_journal.py` output) | App Journal tab |
 | `outcomes/<scan id>` | Next scan (`replay_outcomes.py` output) | App Scan tab (past scans) |

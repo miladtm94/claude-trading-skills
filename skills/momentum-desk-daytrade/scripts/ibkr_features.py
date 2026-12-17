@@ -11,6 +11,17 @@ saved to files by the scan session:
 - ``--intraday-json``: ``{"<conid>": <get_price_history FIVE_MINS, period ONE_DAY>}``
 - ``--candidates-json``: list of {symbol, conid, exchange, market, catalyst_type,
   headline, summary, event_date, sourceUrl}
+- ``--extended-json`` (optional): ``{"<conid>": <get_price_history FIVE_MINS,
+  period ONE_DAY, outside_rth true>}``. US pre-market (from 4:00am ET), IBKR
+  overnight and after-hours bars. Required for ``--phase preopen`` on the US;
+  in the open phase it adds the pre-market high/low as reference levels.
+
+Phases (``--phase``, default ``auto`` = from the clock):
+- ``preopen``: before the cash open. US levels come from the extended-hours
+  bars (pre-market high breakout, stop under pre-market VWAP) and are only
+  valid after the open. The ASX has no pre-market trading, so ASX names get a
+  watch plan instead of levels.
+- ``open``: after the open. Levels come from the 15-min opening range and VWAP.
 
 Outputs:
 - ``--events-out``: events JSON for stockbee-episodic-pivot-analyzer (offline)
@@ -39,6 +50,11 @@ SESSIONS = {
     "asx": (ZoneInfo("Australia/Sydney"), time(10, 0), time(16, 0)),
     "us": (ZoneInfo("America/New_York"), time(9, 30), time(16, 0)),
 }
+# US pre-market starts 4:00am ET; IBKR overnight and after-hours bars before
+# that still count as extended-hours context. The ASX has no pre-market.
+PREMARKET_START = {"us": time(4, 0)}
+EXTENDED_LOOKBACK_H = 18  # back to the prior session's 4pm close (US)
+CONFIRM_WINDOW_MIN = 30  # a pre-market plan must trigger within 30 min of the open
 OPENING_RANGE_MIN = 15
 MAX_CHASE_PCT = 2.0
 MIN_STOP_PCT = 0.5
@@ -152,6 +168,38 @@ def intraday_levels(bars: list[dict[str, Any]], session_open: datetime) -> dict[
     }
 
 
+def extended_levels(
+    bars: list[dict[str, Any]], session_open: datetime, session: str
+) -> dict[str, Any]:
+    """Pre-market (and overnight/after-hours) levels from outside-RTH bars before the open."""
+    start = session_open - timedelta(hours=EXTENDED_LOOKBACK_H)
+    ext = [b for b in bars if start <= b["t"] < session_open]
+    if not ext:
+        return {}
+    pm_start = PREMARKET_START.get(session)
+    pm = ext
+    if pm_start is not None:
+        tz = session_open.tzinfo
+        pm_dt = datetime.combine(session_open.astimezone(tz).date(), pm_start, tzinfo=tz)
+        pm = [b for b in ext if b["t"] >= pm_dt] or ext
+    vol = sum(b["v"] for b in pm)
+    vwap = (
+        sum((b["h"] + b["l"] + b["c"]) / 3 * b["v"] for b in pm) / vol
+        if vol
+        else sum(b["c"] for b in pm) / len(pm)
+    )
+    return {
+        "pm_high": max(b["h"] for b in pm),
+        "pm_low": min(b["l"] for b in pm),
+        "pm_vwap": vwap,
+        "pm_volume": vol,
+        "pm_last": pm[-1]["c"],
+        "pm_last_time": pm[-1]["t"],
+        "ext_high": max(b["h"] for b in ext),
+        "ext_low": min(b["l"] for b in ext),
+    }
+
+
 def tick(price: float, market: str) -> float:
     if market == "ASX":
         return 0.001 if price < 0.10 else (0.005 if price < 2.0 else 0.01)
@@ -222,6 +270,91 @@ def suggest_levels(
     return out
 
 
+def clock(t: time) -> str:
+    return f"{t.hour % 12 or 12}:{t.minute:02d}"
+
+
+def suggest_preopen_levels(
+    pm: dict[str, Any],
+    last: float | None,
+    market: str,
+    session: str,
+    target_r: float = TARGET_R,
+) -> dict[str, Any]:
+    """Conditional long plan before the open, from pre-market bars.
+
+    Entry is a buy-stop one tick above the pre-market high, valid only after the
+    open (skip the first five minutes) and only while price holds above
+    pre-market VWAP; the stop goes one tick under pre-market VWAP (at least
+    MIN_STOP_PCT below entry). If price is already fading below pre-market VWAP,
+    there is no long plan.
+    """
+    out: dict[str, Any] = {"entry": None, "stop": None, "target1": None, "levelNote": ""}
+    _, open_t, _ = SESSIONS[session]
+    open_s = clock(open_t)
+    if market == "ASX" or not pm:
+        out["levelNote"] = (
+            "Pre-open: no pre-market trades to set levels from."
+            if market != "ASX"
+            else "ASX pre-open: no trading before 10:00."
+        )
+        out["watchPlan"] = (
+            f"After the {open_s} open, mark the 15-min opening-range high; buy-stop one tick "
+            "above it only while price holds above VWAP and the gap holds; skip it if it opens "
+            "weak or fills the gap. The open scan confirms exact levels."
+        )
+        return out
+    pmh, pmv = pm["pm_high"], pm["pm_vwap"]
+    px = last or pm.get("pm_last")
+    if px is None or pmv is None:
+        out["levelNote"] = "No pre-market price."
+        return out
+    if px < pmv:
+        out["levelNote"] = f"Fading below pre-market VWAP {pmv:.3f}: no long plan before the open."
+        out["watchPlan"] = (
+            f"Watch only: a long needs a reclaim of pre-market VWAP {pmv:.2f} after the open, "
+            "then a break of the 15-min opening-range high."
+        )
+        return out
+    trigger = round_tick(max(pmh, px) + tick(pmh, market), market, up=True)
+    vwap_stop = round_tick(pmv - tick(pmv, market), market, up=False)
+    min_stop = round_tick(trigger * (1 - MIN_STOP_PCT / 100), market, up=False)
+    stop = min(vwap_stop, min_stop)
+    risk = trigger - stop
+    if risk <= 0:
+        out["levelNote"] = "No room between the pre-market high and VWAP for a stop."
+        return out
+    open_dt = datetime.combine(datetime(2000, 1, 1).date(), open_t)
+    by = clock((open_dt + timedelta(minutes=CONFIRM_WINDOW_MIN)).time())
+    out.update(
+        {
+            "entry": trigger,
+            "stop": stop,
+            "partial1R": round_tick(trigger + risk, market, up=True),
+            "target1": round_tick(trigger + target_r * risk, market, up=True),
+            "orderType": "buy-stop",
+            "entryTrigger": (
+                f"After the {open_s} open only (skip the first 5 min): buy-stop at {trigger:g}, "
+                f"a break of the pre-market high {pmh:g} while above VWAP"
+            ),
+            "invalidIf": (
+                f"Opens below pre-market VWAP {pmv:.2f}, loses VWAP after the open, "
+                f"or no break of {pmh:g} by {by}"
+            ),
+            "setup": "pre-market high breakout (confirm after the open)",
+            "conditional": True,
+        }
+    )
+    return out
+
+
+def resolve_phase(phase: str, session: str, now: datetime) -> str:
+    if phase != "auto":
+        return phase
+    open_dt, _ = session_bounds(session, now)
+    return "preopen" if now < open_dt else "open"
+
+
 def build(
     candidates: list[dict[str, Any]],
     snapshot: dict[str, Any],
@@ -231,25 +364,39 @@ def build(
     now: datetime,
     audusd: float,
     target_r: float = TARGET_R,
+    extended: dict[str, Any] | None = None,
+    phase: str = "auto",
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     open_dt, _ = session_bounds(session, now)
+    phase = resolve_phase(phase, session, now)
     frac = session_fraction(session, now)
+    extended = extended or {}
     events, levels = [], []
     for c in candidates:
         conid = str(c.get("conid", ""))
         key = next((k for k in snapshot if k.split("@")[0] == conid), None)
         snap = parse_snapshot(snapshot.get(key) if key else None)
         ds = daily_stats(parse_bars(daily.get(conid)), open_dt)
-        lv = intraday_levels(parse_bars(intraday.get(conid)), open_dt)
+        lv = {} if phase == "preopen" else intraday_levels(parse_bars(intraday.get(conid)), open_dt)
+        pm = extended_levels(parse_bars(extended.get(conid)), open_dt, session)
         market = str(c.get("market", "US")).upper()
-        last = snap["last"] or lv.get("last")
         prior_close = snap["prior_close"] or ds["prior_close"]
-        opn = snap["open"] or lv.get("session_open")
-        high = lv.get("session_high") or snap["high"]
-        low = lv.get("session_low") or snap["low"]
-        volume = snap["volume"] or lv.get("volume")
         avg50 = ds["avg_volume_50"]
-        pace = volume / (avg50 * frac) if (volume and avg50 and frac >= 0.02) else None
+        if phase == "preopen":
+            # Before the open the snapshot's last can be yesterday's close; the
+            # newest extended-hours bar is the better price when it exists.
+            last = pm.get("pm_last") or snap["last"]
+            opn = last
+            high, low = pm.get("pm_high"), pm.get("pm_low")
+            volume = pm.get("pm_volume")
+            pace = None
+        else:
+            last = snap["last"] or lv.get("last")
+            opn = snap["open"] or lv.get("session_open")
+            high = lv.get("session_high") or snap["high"]
+            low = lv.get("session_low") or snap["low"]
+            volume = snap["volume"] or lv.get("volume")
+            pace = volume / (avg50 * frac) if (volume and avg50 and frac >= 0.02) else None
         rec: dict[str, Any] = {
             "symbol": c.get("symbol"),
             "event_date": c.get("event_date"),
@@ -295,8 +442,28 @@ def build(
             "orLow": lv.get("or_low"),
             "vwap": round(lv["vwap"], 4) if lv.get("vwap") else None,
             "sessionFraction": round(frac, 3),
+            "phase": phase,
         }
-        lvl.update(suggest_levels(lv, last, market, target_r))
+        if pm:
+            lvl.update(
+                {
+                    "pmHigh": pm["pm_high"],
+                    "pmLow": pm["pm_low"],
+                    "pmVwap": round(pm["pm_vwap"], 4),
+                    "pmVolume": pm["pm_volume"],
+                    "pmVolPctOfAvg": round(pm["pm_volume"] / avg50 * 100, 1) if avg50 else None,
+                    "pmLastTime": pm["pm_last_time"].strftime("%Y-%m-%dT%H:%M:%SZ"),
+                }
+            )
+        if phase == "preopen":
+            lvl.update(suggest_preopen_levels(pm, last, market, session, target_r))
+        else:
+            lvl.update(suggest_levels(lv, last, market, target_r))
+            if pm and lvl.get("entry") and pm["pm_high"] > lvl["entry"]:
+                lvl["levelNote"] = (
+                    lvl["levelNote"]
+                    + f" Pre-market high {pm['pm_high']:g} is above the entry: expect supply there."
+                ).strip()
         if lvl["dataStatus"] not in ("REALTIME",):
             lvl["levelNote"] = (
                 lvl["levelNote"] + " Data is not real-time; recheck levels."
@@ -312,6 +479,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--snapshot-json", required=True)
     p.add_argument("--daily-json", required=True)
     p.add_argument("--intraday-json")
+    p.add_argument("--extended-json", help="FIVE_MINS bars with outside_rth true (pre-market)")
+    p.add_argument("--phase", choices=["auto", "preopen", "open"], default="auto")
     p.add_argument("--audusd", type=float, default=0.67)
     p.add_argument("--target-r", type=float, default=TARGET_R, help="final target in R")
     p.add_argument("--now", help="ISO time; default now")
@@ -343,6 +512,8 @@ def main(argv: list[str] | None = None) -> int:
             now,
             args.audusd,
             args.target_r,
+            extended=load(args.extended_json, {}),
+            phase=args.phase,
         )
     except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)

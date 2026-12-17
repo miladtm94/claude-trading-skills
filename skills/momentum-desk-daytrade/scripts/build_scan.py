@@ -208,6 +208,17 @@ def merge_levels(candidates: list[dict[str, Any]], levels: Any) -> list[dict[str
                 if c.get(dst) is None and lv.get(src) is not None:
                     c[dst] = lv[src]
             c["dataStatus"] = lv.get("dataStatus")
+            for key in (
+                "watchPlan",
+                "conditional",
+                "phase",
+                "pmHigh",
+                "pmLow",
+                "pmVwap",
+                "pmVolPctOfAvg",
+            ):
+                if lv.get(key) is not None and c.get(key) is None:
+                    c[key] = lv[key]
             if lv.get("conid") and not c.get("conid"):
                 c["conid"] = lv["conid"]
             if lv.get("levelNote"):
@@ -227,6 +238,7 @@ def build(
     no_trade_reason: str | None = None,
     notes: str = "",
     levels: Any = None,
+    phase: str = "open",
 ) -> dict[str, Any]:
     candidates = merge_levels(candidates, levels)
     eps = ep_index(ep_report)
@@ -297,6 +309,34 @@ def build(
         else:
             reasons = [c["rejectReason"] for c in rejected[:3]]
             no_trade_reason = ("Nothing passed the hard filters. " + " ".join(reasons)).strip()
+    # Before the open, names that only fail for lack of levels (every ASX name,
+    # US names with no pre-market trades or fading below pre-market VWAP) are
+    # still worth watching: list them with their watch plan, never ranked.
+    watchlist = [
+        {
+            k: c.get(k)
+            for k in (
+                "symbol",
+                "name",
+                "market",
+                "catalyst",
+                "sourceUrl",
+                "priceAtScan",
+                "changePct",
+                "epState",
+                "watchPlan",
+                "pmHigh",
+                "pmVwap",
+            )
+            if c.get(k) is not None
+        }
+        for c in rejected
+        if phase == "preopen"
+        and c.get("watchPlan")
+        and c.get("rejectReason") == (c.get("levelNote") or "No entry/stop/target levels.")
+    ]
+    if not tradable and watchlist and not ranked and phase == "preopen":
+        no_trade_reason = "Pre-open: no confirmed setup yet. Watch the names below at the open."
     market = dict(market or {})
     if regime is not None:
         items = list(market.get("items") or [])
@@ -310,6 +350,8 @@ def build(
         "noTrade": not tradable,
         "noTradeReason": None if tradable else no_trade_reason,
         "candidates": ranked + [c for c in passed if not c["rank"]] + rejected,
+        "phase": phase,
+        "watchlist": watchlist,
         "notes": notes,
         "rules": {
             "maxStopPct": s.maxStopPct,
@@ -387,6 +429,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--scanned-at")
     p.add_argument("--no-trade-reason")
     p.add_argument("--notes", default="")
+    p.add_argument(
+        "--phase",
+        choices=["preopen", "open"],
+        default="open",
+        help="preopen: keep watch-only names in a watchlist",
+    )
     p.add_argument("--output", required=True)
     return p.parse_args(argv)
 
@@ -408,6 +456,7 @@ def main(argv: list[str] | None = None) -> int:
             no_trade_reason=args.no_trade_reason,
             notes=args.notes,
             levels=load_json(args.levels_json),
+            phase=args.phase,
         )
     except (OSError, ValueError, KeyError, TypeError, json.JSONDecodeError) as exc:
         print(f"error: {exc}", file=sys.stderr)

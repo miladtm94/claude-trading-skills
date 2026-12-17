@@ -9,7 +9,7 @@ Find the best one to three intraday setups where fresh, company-specific news is
 
 ## When to Use
 
-- A scheduled or ad-hoc Momentum Desk scan (ASX open, US pre-market, crypto)
+- A scheduled or ad-hoc Momentum Desk scan (ASX pre-open/open/midday, US pre-market/open/mid-morning, crypto)
 - Checking whether a specific trade clears AU broker fees and the risk rules
 - The weekly review of the Momentum Desk trade journal
 
@@ -23,11 +23,30 @@ Find the best one to three intraday setups where fresh, company-specific news is
 - Recommended: the Interactive Brokers (IBKR) connector for screeners, quotes and price bars. Use only its read-only tools (`get_screener_asset_classes`, `get_screener_capabilities`, `preview_screener`, `search_contracts`, `get_price_snapshot`, `get_price_history`). Never call order, alert, watchlist or saved-screener tools (`create_order_instruction`, `delete_order_instruction`, `create_alert`, `update_alert`, `set_alert_status`, `delete_alert`, `create_watchlist`, `edit_watchlist`, `delete_watchlist`, `create_saved_screener`, `update_saved_screener`, `delete_saved_screener`)
 - For publishing: the Momentum Desk artifact database tools (`db_get`, `db_write`, `db_list`) and its slug
 
+## Schedule and phases
+
+All times are set in the exchange's own time zone, so daylight saving in Sydney and New York is handled automatically. Sydney times below are for AEDT (Oct–Apr).
+
+| Scan | Exchange time | Sydney (AEDT) | Phase | Doc id suffix | Purpose |
+|---|---|---|---|---|---|
+| ASX pre-open | 9:07am Sydney | 9:07am | `preopen` | `-asxpre` | Watchlist + conditional plans before the 10:00 open, from overnight US, SPI 200 futures, commodities and pre-open announcements |
+| ASX open | 10:37am Sydney | 10:37am | `open` | `-asx` | Exact levels once 20-min-delayed IBKR data holds the full 15-min opening range |
+| ASX midday | 11:45am Sydney | 11:45am | `open` | `-asx2` | Recheck; replays last night's US scans |
+| US pre-market | 8:41am New York | 12:41am | `preopen` | `-uspre` | Pre-market gappers with IBKR outside-RTH bars, ES/NQ futures; conditional pre-market-high breakouts |
+| US open | 9:50am New York | 1:50am | `open` | `-us` | Opening-range levels on real-time data |
+| US mid-morning | 10:55am New York | 2:55am | `open` | `-us2` | Recheck; replays today's ASX scans |
+
+Each scheduled scan has a time budget: publish within about 15 minutes of starting. Pre-open and open scans skip Step 0 (the replay), because a late signal is worth less than a missing replay; the second scan of each session does the replay.
+
 ## Workflow
 
-### Step 0: Replay the previous scan
+### Before Step 0: Trading day check
 
-Replay the most recent scan of the *other* market, whose session has now closed (the ASX scan replays last night's US scan; the US scan replays today's ASX scan). Fetch `get_price_history` `FIVE_MINS` / `ONE_DAY` for each candidate with levels (use its `conid`; ASX with `exchange: "ASX"`), save `{conid: response}` as `work/replay_bars.json`, run:
+Run `python3 skills/momentum-desk-daytrade/scripts/market_calendar.py --market <asx|us>`. If `open` is false (weekend or exchange holiday), send `notify_telegram.py --text "<Session>: market closed today (<reason>)." --silent`, publish nothing, and finish with that one line. Mention `earlyClose` in the notes when true (ASX closes 2:10pm, US 1:00pm).
+
+### Step 0: Replay the previous scan (second scans only)
+
+Replay the most recent scans of the *other* market, whose session has now closed (the ASX midday scan replays last night's US scans; the US mid-morning scan replays today's ASX scans). Fetch `get_price_history` `FIVE_MINS` / `ONE_DAY` for each candidate with levels (use its `conid`; ASX with `exchange: "ASX"`), save `{conid: response}` as `work/replay_bars.json`, run:
 
 ```bash
 python3 skills/momentum-desk-daytrade/scripts/replay_outcomes.py \
@@ -49,7 +68,7 @@ and write it to `outcomes/<scan id>` with `db_write` (`op: set`). These results 
 
 ### Step 2: Market context
 
-Search for the session's indexes and futures, VIX, BTC/ETH, AUD/USD and scheduled events in the next six hours. Record each figure with its source time. If nothing is newer than about 60 minutes, write `noTrade: true` with the reason. Save `work/market.json` as `{"mood": "risk-on|mixed|risk-off", "summary": "...", "items": [{"name","value","change"}]}`. Treat `risk-off` as a reason to rank nothing below `ACTIONABLE_DAY1`.
+Search for the session's indexes and futures, VIX, BTC/ETH, AUD/USD and scheduled events in the next six hours. Record each figure with its source time. With the IBKR connector, take the futures from IBKR itself (`references/ibkr_data.md`, "Futures and extended hours"): ES and NQ for the US, the SPI 200 future for the ASX, plus last night's US cash close for the ASX pre-open. These trade outside cash hours and set the tone for the open, so they belong in `market.items` with their quote time. If nothing is newer than about 60 minutes, write `noTrade: true` with the reason. Save `work/market.json` as `{"mood": "risk-on|mixed|risk-off", "summary": "...", "items": [{"name","value","change"}]}`. Treat `risk-off` as a reason to rank nothing below `ACTIONABLE_DAY1`.
 
 For crypto, run `crypto-regime-analyzer` when its data sources are reachable and keep its JSON report; otherwise note that the regime was not measured.
 
@@ -59,7 +78,7 @@ When the IBKR connector is available, start from its screener (`references/ibkr_
 
 ### Step 4: Score catalysts with the EP analyzer
 
-With IBKR data, save the snapshot and price-history responses as described in `references/ibkr_data.md` and run `ibkr_features.py`; it writes `work/events.json` and `work/levels.json` (opening range, VWAP, pace-adjusted relative volume, suggested entry/stop/target). Without IBKR, write `work/events.json` by hand using the field mapping in `references/scan_workflow.md`. Then run:
+With IBKR data, save the snapshot and price-history responses as described in `references/ibkr_data.md` and run `ibkr_features.py`; it writes `work/events.json` and `work/levels.json` (opening range, VWAP, pace-adjusted relative volume, suggested entry/stop/target). Always pass `--extended-json` (5-min bars with `outside_rth: true`) for US names: before the open it is the only source of levels, and after the open it adds the pre-market high as a supply level. The phase is chosen from the clock (`--phase auto`): before the cash open the script plans a buy-stop above the pre-market high with the stop under pre-market VWAP, valid only after the open and only within 30 minutes of it; ASX names get a watch plan instead, because the ASX has no pre-market trading. Without IBKR, write `work/events.json` by hand using the field mapping in `references/scan_workflow.md`. Then run:
 
 ```bash
 python3 skills/stockbee-episodic-pivot-analyzer/scripts/analyze_ep.py \
@@ -79,14 +98,22 @@ python3 skills/momentum-desk-daytrade/scripts/build_scan.py \
   --ep-report reports/stockbee_episodic_pivot_<timestamp>.json \
   [--crypto-regime-json reports/<crypto-regime-report>.json] \
   --settings-json work/settings.json [--levels-json work/levels.json] \
-  --notes "<data limitations>" --output work/scan.json
+  --notes "<data limitations>" [--phase preopen] --output work/scan.json
 ```
+
+In a pre-open scan pass `--phase preopen`: names that fail only for lack of levels go into `watchlist` with their watch plan instead of disappearing.
 
 The script applies the hard filters (up >20%, penny stock, momentum below 3, no levels, stop over `maxStopPct`, net reward:risk after fees below 1, crypto regime below 40), grades the rest A/B/C, sizes each plan for its grade with AU broker fees (`references/broker_fees_au.md`), downgrades to C any B plan whose half size no longer clears fees, ranks at most three (A before B before C), adds the management line, and validates the document. Never hand-edit ranks or grades, and do not add a `rejectReason` for "already moved": the level logic handles that with a market or pullback entry. Change inputs and rerun.
 
 ### Step 6: Publish
 
-Write `work/scan.json` to `scans/<YYYY-MM-DD Sydney date>-<asx|us>` with `db_write` (`op: set`; pass `ifVersion` if the document exists). Finish with the notification text, one line per ranked setup and nothing else. The order word follows `orderType`: `buy above` (buy-stop), `buy now near` (market), `limit buy at` (limit). Grade C lines start with `PAPER` instead of `SETUP`:
+Write `work/scan.json` to `scans/<YYYY-MM-DD Sydney date>-<suffix>` (suffix from the schedule table) with `db_write` (`op: set`; pass `ifVersion` if the document exists). Then send it to Telegram:
+
+```bash
+python3 skills/momentum-desk-daytrade/scripts/notify_telegram.py --scan-json work/scan.json
+```
+
+It reads `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` from the environment, flags grade A as GOLDEN, rings for A or B and arrives silently otherwise; when the variables are missing it skips and says so. Never print, echo or log the token. Mention in the notes if Telegram failed. Finish with the notification text, one line per ranked setup and nothing else. The order word follows `orderType`: `buy above` (buy-stop), `buy now near` (market), `limit buy at` (limit). Grade C lines start with `PAPER` instead of `SETUP`:
 
 ```
 SETUP 1 · SLX (ASX) · grade A · buy above 3.23 · stop 3.09 · half at 3.37 · target 3.51 · net R:R 1.8 · data real-time
@@ -95,7 +122,7 @@ PAPER 3 · IRWD (US) · grade C · ...
 Open Momentum Desk → Plan before entering. Research only.
 ```
 
-When there is no A or B setup: `No trade (<session>): <one-line reason>`, followed by the PAPER lines if any.
+When there is no A or B setup: `No trade (<session>): <one-line reason>`, followed by the PAPER lines if any. In a pre-open scan add one `WATCH · <symbol> (<market>) · <catalyst> · <watch plan>` line per watchlist name (at most four), and start conditional setups with `SETUP (after the open)`.
 
 ### Weekly review
 
@@ -122,4 +149,6 @@ python3 skills/momentum-desk-daytrade/scripts/plan_trade.py \
 - `references/intraday_rules.md` — the trading rules and how they map to this repo's discipline skills
 - `references/broker_fees_au.md` — Betashares, IBKR and Kraken fee models with sources and check dates
 - `references/momentum_desk_schema.md` — database paths and document schemas
-- `references/ibkr_data.md` — IBKR connector calls, file layout for `ibkr_features.py`, data-status rules
+- `references/ibkr_data.md` — IBKR connector calls, file layout for `ibkr_features.py`, futures and extended hours, data-status rules
+- `scripts/market_calendar.py` — ASX and US trading days, holidays and early closes
+- `scripts/notify_telegram.py` — Telegram delivery (setup in `references/telegram_setup.md`)
