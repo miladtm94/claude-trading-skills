@@ -31,6 +31,7 @@ import argparse
 import html
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -44,7 +45,10 @@ API = "https://api.telegram.org/bot{token}/sendMessage"
 MAX_LEN = 4000  # Telegram's limit is 4096 characters
 SYDNEY = ZoneInfo("Australia/Sydney")
 NEW_YORK = ZoneInfo("America/New_York")
-ORDER_WORD = {"buy-stop": "buy above", "market": "buy now near", "limit": "limit buy at"}
+ORDER_WORD = {"buy-stop": "Buy above", "market": "Buy now near", "limit": "Limit buy at"}
+MOOD = {"risk-on": "🟢", "mixed": "🟠", "risk-off": "🔴"}
+MARKET_FLAG = {"US": "🇺🇸", "ASX": "🇦🇺", "Crypto": "🪙", "CRYPTO": "🪙"}
+SEP = "──────────"
 
 
 def esc(value: Any) -> str:
@@ -57,6 +61,47 @@ def fmt(value: Any) -> str:
     return str(value)
 
 
+def short(text: Any, limit: int = 150) -> str:
+    """Cut to ``limit`` characters, at a sentence end when one is near."""
+    t = " ".join(str(text or "").split())
+    if len(t) > limit:
+        cut = t[:limit]
+        stop = max(cut.rfind(". "), cut.rfind("; "))
+        if stop > limit // 2:
+            t = cut[: stop + 1] if cut[stop] == "." else cut[:stop] + "."
+        else:
+            t = cut.rsplit(" ", 1)[0].rstrip(",;:") + "…"
+    return t
+
+
+def first_sentence(text: Any, limit: int = 140) -> str:
+    t = " ".join(str(text or "").split())
+    m = re.search(r"[.!?](\s|$)", t)
+    return short(t[: m.end()].strip() if m else t, limit)
+
+
+def ticker(symbol: Any) -> str:
+    """BTCUSD -> BTC for display; stocks unchanged."""
+    s = str(symbol or "")
+    return s[:-3] if s.endswith("USD") and len(s) > 3 else s
+
+
+def item_label(i: dict[str, Any]) -> str:
+    """'S&P 500 (close 17 Dec)' + '+3.19%' -> 'S&P 500 +3.19%'."""
+    name = re.sub(r"\s*\([^)]*\)", "", str(i.get("name", ""))).strip()
+    pct = re.compile(r"[+-]?\d[\d.,-]*%")
+    val = ""
+    for field in ("change", "value"):
+        m = pct.search(str(i.get(field) or ""))
+        if m:
+            val = m.group(0)
+            break
+    if not val:
+        raw = str(i.get("value") or i.get("change") or "")
+        val = raw if len(raw) <= 14 else raw.split(" (")[0][:14]
+    return f"{esc(name[:20])} {esc(val)}".strip()
+
+
 def scan_time(doc: dict[str, Any]) -> str:
     raw = doc.get("scannedAt")
     try:
@@ -66,83 +111,125 @@ def scan_time(doc: dict[str, Any]) -> str:
     ts = t.astimezone(SYDNEY)
     syd = f"{ts:%a} {ts.day} {ts:%b %H:%M}"
     ny = t.astimezone(NEW_YORK).strftime("%H:%M")
-    return f"{syd} Sydney · {ny} New York"
+    return f"🕐 {syd} Sydney · {ny} NY"
+
+
+def money(plan: dict[str, Any]) -> str:
+    qty, val, ccy = plan.get("qty"), plan.get("value"), plan.get("currency", "")
+    if not qty:
+        return ""
+    q = f"{qty:g}" if isinstance(qty, float) else str(qty)
+    v = f"{val:,.0f}" if isinstance(val, (int, float)) else fmt(val)
+    return f"📦 {q} ≈ {esc(ccy)} {v}"
 
 
 def setup_lines(c: dict[str, Any]) -> list[str]:
+    """A ranked A or B setup as a compact block."""
     g = c.get("grade")
-    tag = "🟢 GOLDEN" if g == "A" else ("🟡 SETUP" if g == "B" else "⚪ PAPER")
+    icon = "🟢" if g == "A" else "🟡"
     plan = c.get("plan") or {}
-    order = ORDER_WORD.get(c.get("orderType"), "entry")
-    head = (
-        f"{tag} {c.get('rank')} · <b>{esc(c.get('symbol'))}</b> ({esc(c.get('market'))}) · "
-        f"grade {esc(g)} {esc(c.get('sizeLabel', ''))}"
-    )
-    levels = (
-        f"{order} <b>{fmt(c.get('entry'))}</b> · stop {fmt(c.get('stop'))} · "
-        f"half at {fmt(c.get('partial1R'))} · target {fmt(c.get('target1'))}"
-    )
+    flag = MARKET_FLAG.get(str(c.get("market")), "")
+    size = esc(c.get("sizeLabel", ""))
+    lines = [
+        f"{icon} <b>{esc(ticker(c.get('symbol')))}</b> {flag} · grade {esc(g)} · {size}".rstrip(
+            " ·"
+        ),
+        f"▶️ {ORDER_WORD.get(c.get('orderType'), 'Entry')} <b>{fmt(c.get('entry'))}</b>",
+        f"🛑 Stop {fmt(c.get('stop'))}   🎯 {fmt(c.get('target1'))}  (½ at {fmt(c.get('partial1R'))})",
+    ]
+    extra = []
     if plan.get("net_rr") is not None:
-        levels += f" · net R:R {fmt(plan['net_rr'])}"
-    lines = [head, levels]
-    if plan.get("qty"):
-        lines.append(
-            f"Size {fmt(plan['qty'])} ({esc(plan.get('currency', ''))} {fmt(plan.get('value'))}) "
-            f"· broker {esc(c.get('broker', ''))}"
-        )
+        extra.append(f"⚖️ R:R {fmt(plan['net_rr'])}")
+    if money(plan):
+        extra.append(money(plan))
+    if c.get("broker"):
+        extra.append(f"🏦 {esc(c['broker'])}")
+    if extra:
+        lines.append("  ".join(extra))
     if c.get("catalyst"):
-        lines.append(f"News: {esc(c['catalyst'])}")
+        lines.append(f"📰 {esc(short(c['catalyst']))}")
     if c.get("entryTrigger"):
-        lines.append(f"When: {esc(c['entryTrigger'])}")
+        lines.append(f"⏱ {esc(short(c['entryTrigger'], 130))}")
     if c.get("invalidIf"):
-        lines.append(f"Cancel if: {esc(c['invalidIf'])}")
-    status = c.get("dataStatus")
-    if status and status != "REALTIME":
-        lines.append("⚠️ Prices delayed: recheck live before entering.")
+        lines.append(f"❌ {esc(short(c['invalidIf'], 130))}")
+    if c.get("dataStatus") not in (None, "REALTIME"):
+        lines.append("⚠️ Delayed prices: check live before entering")
     return lines
+
+
+def paper_line(c: dict[str, Any]) -> str:
+    return (
+        f"⚪ {esc(ticker(c.get('symbol')))}: {ORDER_WORD.get(c.get('orderType'), 'entry').lower()} "
+        f"{fmt(c.get('entry'))} · stop {fmt(c.get('stop'))} · 🎯 {fmt(c.get('target1'))}"
+    )
 
 
 def compose(doc: dict[str, Any]) -> tuple[str, bool]:
     """Return (HTML message, ring). Ring only when an A or B setup is ranked."""
-    ranked = sorted(
-        (c for c in doc.get("candidates", []) if c.get("rank")), key=lambda c: c["rank"]
-    )
+    cands = doc.get("candidates", [])
+    ranked = sorted((c for c in cands if c.get("rank")), key=lambda c: c["rank"])
     tradable = [c for c in ranked if c.get("grade") in ("A", "B")]
-    golden = any(c.get("grade") == "A" for c in ranked)
-    title = "🟢 GOLDEN TRADE" if golden else ("🟡 Setup" if tradable else "No trade")
-    out = [f"<b>{title} · Momentum Desk · {esc(doc.get('session', ''))}</b>", scan_time(doc)]
+    paper = [c for c in ranked if c.get("grade") not in ("A", "B")]
+    golden = any(c.get("grade") == "A" for c in tradable)
+    session = esc(doc.get("session", ""))
+    if golden:
+        title = f"🟢 <b>GOLDEN TRADE · {session}</b>"
+    elif tradable:
+        title = f"🟡 <b>Setup · {session}</b>"
+    else:
+        title = f"💤 <b>No trade · {session}</b>"
+    out = [title, scan_time(doc)]
     mkt = doc.get("market") or {}
-    if mkt.get("mood") or mkt.get("summary"):
-        out.append(f"Market: {esc(mkt.get('mood', ''))}. {esc(mkt.get('summary', ''))}".strip())
+    mood = str(mkt.get("mood") or "").lower()
+    if mood or mkt.get("summary"):
+        out.append(f"{MOOD.get(mood, '🌡')} {esc(short(mkt.get('summary') or mood, 160))}")
     items = [
-        f"{esc(i.get('name'))} {esc(i.get('value'))} {esc(i.get('change', ''))}".strip()
-        for i in (mkt.get("items") or [])[:6]
-        if isinstance(i, dict)
+        item_label(i) for i in (mkt.get("items") or [])[:5] if isinstance(i, dict) and i.get("name")
     ]
     if items:
-        out.append(" · ".join(items))
-    if doc.get("noTrade") and doc.get("noTradeReason"):
-        out.append(f"<i>{esc(doc['noTradeReason'])}</i>")
-    for c in ranked:
-        out.append("")
-        out.extend(setup_lines(c))
+        out.append("📊 " + " · ".join(items))
+    for c in tradable:
+        out += ["", SEP] + setup_lines(c)
+    if not tradable:
+        if doc.get("noTradeReason"):
+            out += ["", f"🔎 {esc(first_sentence(doc['noTradeReason']))}"]
+        movers = sorted(
+            (
+                c
+                for c in cands
+                if not c.get("rank") and isinstance(c.get("changePct"), (int, float))
+            ),
+            key=lambda c: -c["changePct"],
+        )[:3]
+        if movers:
+            out.append(
+                "📈 Closest: "
+                + " · ".join(
+                    f"{esc(ticker(c.get('symbol')))} {c['changePct']:+.1f}%" for c in movers
+                )
+            )
+    if paper:
+        out += ["", "📝 <b>Paper only</b>"] + [paper_line(c) for c in paper]
     watch = doc.get("watchlist") or []
     if watch:
-        out.append("")
-        out.append("<b>👀 Watchlist for the open</b>")
-        for w in watch[:6]:
-            move = f" {fmt(w['changePct'])}%" if w.get("changePct") is not None else ""
-            out.append(
-                f"• <b>{esc(w.get('symbol'))}</b> ({esc(w.get('market'))}){move}: "
-                f"{esc(w.get('catalyst', ''))}"
+        shown = watch[:5]
+        plans = {w.get("watchPlan") for w in shown if w.get("watchPlan")}
+        shared = len(plans) == 1 and len(shown) > 1
+        out += ["", "👀 <b>Watch at the open</b>"]
+        if shared:
+            out.append(f"↳ {esc(short(next(iter(plans)), 170))}")
+        for w in shown:
+            move = (
+                f" {w['changePct']:+.1f}%" if isinstance(w.get("changePct"), (int, float)) else ""
             )
-            if w.get("watchPlan"):
-                out.append(f"  {esc(w['watchPlan'])}")
-    out.append("")
-    out.append("Open Momentum Desk → Plan before entering. Research only; you place every order.")
+            out.append(
+                f"• <b>{esc(ticker(w.get('symbol')))}</b>{move} · {esc(short(w.get('catalyst'), 90))}"
+            )
+            if w.get("watchPlan") and not shared:
+                out.append(f"   ↳ {esc(short(w['watchPlan'], 120))}")
     text = "\n".join(line for line in out if line is not None)
     if len(text) > MAX_LEN:
-        text = text[: MAX_LEN - 20].rsplit("\n", 1)[0] + "\n… (truncated)"
+        text = text[: MAX_LEN - 20].rsplit("\n", 1)[0] + "\n…"
     return text, bool(tradable)
 
 

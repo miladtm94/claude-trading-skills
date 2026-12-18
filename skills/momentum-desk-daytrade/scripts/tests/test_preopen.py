@@ -259,15 +259,16 @@ def scan_doc(grade="A"):
 
 def test_telegram_golden_rings_and_escapes_html():
     text, ring = compose(scan_doc("A"))
-    assert ring and text.startswith("<b>🟢 GOLDEN TRADE")
+    assert ring and text.startswith("🟢 <b>GOLDEN TRADE")
     assert "&lt;25%&gt;" in text and "<b>25.11</b>" in text
-    assert "00:58 Sydney" in text or "Sydney" in text
-    assert "Watchlist" in text and len(text) <= 4096
+    assert "00:58 Sydney" in text and "🛑 Stop 24.4" in text and "⚖️ R:R 1.8" in text
+    assert "👀 <b>Watch at the open</b>" in text and len(text) <= 4096
+    assert "Research only" not in text and "Open Momentum Desk" not in text
 
 
 def test_telegram_no_trade_is_silent():
     text, ring = compose(scan_doc("C"))
-    assert not ring and "No trade" in text and "PAPER" in text
+    assert not ring and "💤 <b>No trade" in text and "📝 <b>Paper only</b>" in text
 
 
 def test_telegram_without_credentials_skips_cleanly(tmp_path):
