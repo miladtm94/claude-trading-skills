@@ -120,7 +120,7 @@ def money(plan: dict[str, Any]) -> str:
         return ""
     q = f"{qty:g}" if isinstance(qty, float) else str(qty)
     v = f"{val:,.0f}" if isinstance(val, (int, float)) else fmt(val)
-    return f"📦 {q} ≈ {esc(ccy)} {v}"
+    return f"📦 Max {q} units ≈ {esc(ccy)} {v}"
 
 
 def setup_lines(c: dict[str, Any]) -> list[str]:
@@ -150,8 +150,21 @@ def setup_lines(c: dict[str, Any]) -> list[str]:
         lines.append(f"📰 {esc(short(c['catalyst']))}")
     if c.get("entryTrigger"):
         lines.append(f"⏱ {esc(short(c['entryTrigger'], 130))}")
-    if c.get("invalidIf"):
-        lines.append(f"❌ {esc(short(c['invalidIf'], 130))}")
+    x = c.get("exitPlan") or {}
+    if x:
+        lines.append(f"📋 <b>Exit plan</b> · {esc(x.get('chart', ''))} chart")
+        for icon, key in (
+            ("🛑", "stop"),
+            ("⚠️", "early"),
+            ("✂️", "partial"),
+            ("📈", "trail"),
+            ("🎯", "target"),
+            ("⏰", "time"),
+        ):
+            if x.get(key):
+                lines.append(f"{icon} {esc(x[key])}")
+    elif c.get("invalidIf"):
+        lines.append(f"❌ {esc(short(c['invalidIf'], 160))}")
     if c.get("dataStatus") not in (None, "REALTIME"):
         lines.append("⚠️ Delayed prices: check live before entering")
     return lines

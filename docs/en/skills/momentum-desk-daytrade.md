@@ -130,7 +130,7 @@ python3 skills/momentum-desk-daytrade/scripts/build_scan.py \
 
 In a pre-open scan pass `--phase preopen`: names that fail only for lack of levels go into `watchlist` with their watch plan instead of disappearing.
 
-The script applies the hard filters (up >20%, penny stock, momentum below 3, no levels, stop over `maxStopPct`, net reward:risk after fees below 1, crypto regime below 40), grades the rest A/B/C, sizes each plan for its grade with AU broker fees (`references/broker_fees_au.md`), downgrades to C any B plan whose half size no longer clears fees, ranks at most three (A before B before C), adds the management line, and validates the document. Never hand-edit ranks or grades, and do not add a `rejectReason` for "already moved": the level logic handles that with a market or pullback entry. Change inputs and rerun.
+Every ranked setup also gets an `exitPlan` (chart, hard stop, early exit on a candle close below VWAP or the market gauge, half at 1R with the stop to entry, trailing stop under finished candles, target, time stop); see `references/intraday_rules.md`, "Exit Plan". The script applies the hard filters (up >20%, penny stock, momentum below 3, no levels, stop over `maxStopPct`, net reward:risk after fees below 1, crypto regime below 40), grades the rest A/B/C, sizes each plan for its grade with AU broker fees (`references/broker_fees_au.md`), downgrades to C any B plan whose half size no longer clears fees, ranks at most three (A before B before C), adds the management line, and validates the document. Never hand-edit ranks or grades, and do not add a `rejectReason` for "already moved": the level logic handles that with a market or pullback entry. Change inputs and rerun.
 
 ### Step 6: Publish
 

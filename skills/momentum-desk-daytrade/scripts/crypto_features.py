@@ -184,7 +184,7 @@ def suggest(symbol: str, f: dict[str, Any]) -> tuple[dict[str, Any], dict[str, A
         "dataStatus": "REALTIME",
         "levelNote": "",
         "lastBarTime": f["lastBarTime"],
-        "vwap24h": round(f["vwap24h"], 8),
+        "vwap24h": float(f"{f['vwap24h']:.5g}"),
         "high24h": f["high24h"],
         "high7d": f["high7d"],
         "rsi": round(f["rsi"], 1) if f["rsi"] is not None else None,
@@ -214,8 +214,8 @@ def suggest(symbol: str, f: dict[str, Any]) -> tuple[dict[str, Any], dict[str, A
                     "setup": "24h-high breakout",
                     "entryTrigger": f"Buy-stop at {entry:g}: a break of the 24h high {f['high24h']:g} "
                     f"while above the 24h VWAP {f['vwap24h']:.5g}",
-                    "invalidIf": f"A 1h close below the 24h VWAP {f['vwap24h']:.5g}, "
-                    "or no break within 4 hours",
+                    "invalidIf": f"Cancel if no break within 4 hours; once in, sell if a 1-hour "
+                    f"candle closes below the 24h VWAP {f['vwap24h']:.5g}",
                 }
             )
             stub.update({"setup": "momentum", "momentum": 5 if (f["volRatio"] or 0) >= 2 else 4})
@@ -245,8 +245,8 @@ def suggest(symbol: str, f: dict[str, Any]) -> tuple[dict[str, Any], dict[str, A
                         "entryTrigger": f"Buy-stop at {entry:g}: above the latest 1h high after a "
                         f"{abs(f['drawdown7d']):.0f}% drop from the 7-day high and RSI "
                         f"{f['rsiMin12h']:.0f} turning up",
-                        "invalidIf": f"Trades below the 12h low {f['low12h']:g}, "
-                        "or no trigger within 3 hours",
+                        "invalidIf": f"Cancel if no trigger within 3 hours; once in, sell if a "
+                        f"1-hour candle closes below the 12h low {f['low12h']:g}",
                     }
                 )
                 stub["momentum"] = 4 if (f["volRatio"] or 0) >= 1.5 else 3

@@ -88,7 +88,7 @@ def test_grades_and_sizes(s):
     assert by["AAA"]["grade"] == "A" and by["AAA"]["sizeLabel"] == "full size"
     assert by["BBB"]["grade"] == "B" and by["BBB"]["confidence"] == "medium"
     assert by["BBB"]["plan"]["qty"] == pytest.approx(by["AAA"]["plan"]["qty"] / 2, abs=1)
-    assert "Sell half" in by["AAA"]["management"]
+    assert "sell half" in by["AAA"]["management"]
     assert doc["rules"]["maxStopPct"] == 4.0
 
 
@@ -304,3 +304,18 @@ def test_half_size_that_fails_fees_drops_to_paper():
     nwl = doc["candidates"][0]
     assert nwl["grade"] == "C" and any("Paper only" in n for n in nwl["gradeNotes"])
     assert doc["noTrade"] is True
+
+
+def test_exit_plan_is_specific_per_market():
+    from build_scan import exit_plan
+
+    us = {"market": "US", "entry": 55.05, "stop": 53.11, "partial1R": 56.99, "target1": 58.93,
+          "exitVwap": 53.12, "timeStopMin": 90}  # fmt: skip
+    x = exit_plan(us)
+    assert x["chart"] == "5-min"
+    assert "5-min candle closes below 53.12" in x["early"] and "QQQ" in x["early"]
+    assert "move the stop on the rest to 55.05" in x["partial"]
+    assert "15-min candle" in x["trail"] and "3:45pm New York" in x["time"]
+    cr = exit_plan(dict(us, market="Crypto"))
+    assert cr["chart"] == "1-hour" and "24h VWAP" in cr["early"] and "BTC" in cr["early"]
+    assert "24 hours" in cr["time"]

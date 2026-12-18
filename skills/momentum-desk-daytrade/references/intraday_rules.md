@@ -7,7 +7,7 @@ These rules adapt this repository's swing-trading discipline skills to an intrad
 | Risk per trade | `riskPct` of account, net of fees and slippage; grade A full, B half, C paper only | `position-sizer` fixed fractional |
 | Stop | One tick under VWAP, at least 0.5% and at most 4% (`maxStopPct`) below entry; a wider stop means a smaller position, not a skip | EP-day-low stops in `stockbee-episodic-pivot-analyzer` |
 | Entry | Buy-stop above the 15-min opening-range high; buy now if holding up to 2% above it; limit on a pullback if further extended | — |
-| Targets | Half off at 1R (stop to entry), the rest at 2R (`targetR`) or on a 5-min close below VWAP | `breakout-trade-planner` R-multiple targets |
+| Targets | Half off at 1R (stop to entry), then trail under each finished 15-min candle's low; the rest at 2R (`targetR`) or on a 5-min close below VWAP | `breakout-trade-planner` R-multiple targets |
 | Net reward:risk | ≥ 1.5 GO, 1–1.5 CAUTION (grade B at most), < 1 SKIP | `breakout-trade-planner` R-multiple checks |
 | Time stop | Exit if 1R has not come within 90 minutes; out 15 minutes before the close | — |
 | Daily loss | 2% of account → halted until tomorrow | `drawdown-circuit-breaker` `max_daily_loss` (2%) |
@@ -20,6 +20,21 @@ These rules adapt this repository's swing-trading discipline skills to an intrad
 | No overnight holds | Close by session end | — |
 
 Dates use Australia/Sydney. Break-even trades count as wins, as in `trader-memory-core`.
+
+## Exit Plan (sent with every setup)
+
+`build_scan.py` writes an `exitPlan` for every ranked setup and the Telegram alert prints it. Each rule names its chart, so there is no judgement call mid-trade:
+
+| Step | Stocks (US, ASX) | Crypto |
+|---|---|---|
+| Hard stop | Stop order at `stop`, placed right after the fill | Same |
+| Early exit | A **5-min candle closes** below VWAP (a wick that recovers doesn't count), or the market gauge's 5-min candle closes below its own VWAP: QQQ for the US, the ASX 200 (XJO) for the ASX | A **1-hour candle closes** below the 24h VWAP, or BTC's 1-hour candle closes below its own 24h VWAP |
+| At 1R | Sell half, move the stop on the rest to entry | Same |
+| Trail | Raise the stop to the low of each finished **15-min** candle; never lower it | Low of each finished **1-hour** candle |
+| Target | Sell the rest at 2R | Same |
+| Time | No 1R within 90 minutes: sell all. Out by 3:45pm exchange time; no overnight holds | No 1R within 12 hours: sell. Never hold past 24 hours |
+
+Worked example (KMX, 17 Dec 2026, entry 55.05, stop 53.11, 1R 56.99, 2R 58.93): 1R came in the 10:45am New York candle (high 57.89), so half was sold at 56.99 and the stop moved to 55.05. The trail then rose with the 15-min lows (56.82, 57.37, 57.44, 57.46) and the 11:45am candle's low of 57.26 took out 57.46: the rest sold at 57.46. Result about +1.1R on the whole position; the 2R target (58.93) never traded (high 58.30) and the stock closed at 56.22.
 
 ## Grades
 

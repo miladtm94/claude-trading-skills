@@ -140,6 +140,43 @@ def hard_rejection(
     return None, plan.to_dict()
 
 
+EXIT_RULES = {
+    # chart for early-exit closes, market gauge, trailing candle, last exit time
+    "US": ("5-min", "QQQ's 5-min candle", "15-min", "3:45pm New York"),
+    "ASX": ("5-min", "the ASX 200 (XJO) 5-min candle", "15-min", "3:45pm Sydney"),
+    "Crypto": ("1-hour", "BTC's 1-hour candle", "1-hour", None),
+}
+
+
+def exit_plan(c: dict[str, Any]) -> dict[str, str]:
+    """Mechanical exit rules for one setup: what to watch, on which chart, and when."""
+    chart, gauge, trail, last_exit = EXIT_RULES.get(c["market"], EXIT_RULES["US"])
+    vwap = c.get("exitVwap")
+    vwap_txt = f"{vwap:g}" if isinstance(vwap, (int, float)) else "VWAP"
+    vwap_name = "24h VWAP" if c["market"] == "Crypto" else "VWAP"
+    t = c.get("timeStopMin", 90)
+    time_rule = (
+        f"Not at {c['partial1R']:g} within 12 hours: sell. Never hold past 24 hours."
+        if c["market"] == "Crypto"
+        else f"Not at {c['partial1R']:g} within {t:.0f} min of entry: sell all. "
+        f"Sell anything left by {last_exit}; no overnight holds."
+    )
+    return {
+        "chart": chart,
+        "stop": f"Stop order at {c['stop']:g}, placed as soon as you're filled.",
+        "early": (
+            f"Sell everything if a {chart} candle closes below {vwap_txt} ({vwap_name}); "
+            f"a wick below that recovers doesn't count. Also sell if {gauge} closes below its "
+            f"own {vwap_name}."
+        ),
+        "partial": f"At {c['partial1R']:g} (1R): sell half and move the stop on the rest to "
+        f"{c['entry']:g} (your entry).",
+        "trail": f"Then raise the stop to the low of each finished {trail} candle; never lower it.",
+        "target": f"Sell the rest at {c['target1']:g}.",
+        "time": time_rule,
+    }
+
+
 def grade(
     c: dict[str, Any],
     ep: dict[str, Any] | None,
@@ -219,6 +256,8 @@ def merge_levels(candidates: list[dict[str, Any]], levels: Any) -> list[dict[str
                 "pmLow",
                 "pmVwap",
                 "pmVolPctOfAvg",
+                "exitVwap",
+                "vwap24h",
             ):
                 if lv.get(key) is not None and c.get(key) is None:
                     c[key] = lv[key]
@@ -279,12 +318,10 @@ def build(
         if c.get("partial1R") is None:
             risk = c["entry"] - c["stop"]
             c["partial1R"] = round(c["entry"] + risk, 4)
-        c["management"] = (
-            f"Sell half at {c['partial1R']:g} (1R) and move the stop to entry; "
-            f"sell the rest at {c['target1']:g} or if it closes a 5-min bar below VWAP; "
-            f"exit if 1R hasn't come within {c['timeStopMin']:.0f} minutes; "
-            "out by 15 minutes before the close."
-        )
+        if c.get("exitVwap") is None and c.get("vwap24h") is not None:
+            c["exitVwap"] = c["vwap24h"]
+        c["exitPlan"] = exit_plan(c)
+        c["management"] = " ".join(v for k, v in c["exitPlan"].items() if k != "chart" and v)
         if g != "A" and c.get("confidence") == "high":
             c["confidence"] = "medium"
         if g == "C":

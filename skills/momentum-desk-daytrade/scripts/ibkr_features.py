@@ -53,6 +53,9 @@ SESSIONS = {
 # US pre-market starts 4:00am ET; IBKR overnight and after-hours bars before
 # that still count as extended-hours context. The ASX has no pre-market.
 PREMARKET_START = {"us": time(4, 0)}
+# What "the market turns down" means, per market: this index ETF/index's own
+# 5-min candle closing below its own VWAP.
+MARKET_GAUGE = {"US": "QQQ's", "ASX": "the ASX 200's (XJO)"}
 EXTENDED_LOOKBACK_H = 18  # back to the prior session's 4pm close (US)
 CONFIRM_WINDOW_MIN = 30  # a pre-market plan must trigger within 30 min of the open
 OPENING_RANGE_MIN = 15
@@ -263,7 +266,12 @@ def suggest_levels(
             "target1": round_tick(entry + target_r * risk, market, up=True),
             "orderType": order,
             "entryTrigger": how,
-            "invalidIf": f"Trades back below VWAP {vwap:.3f} or the market turns down",
+            "invalidIf": (
+                f"A 5-min candle closes below VWAP {round_tick(vwap, market, up=False):g} "
+                f"(a wick below doesn't count), or {MARKET_GAUGE[market]} 5-min candle closes "
+                "below its own VWAP"
+            ),
+            "exitVwap": round_tick(vwap, market, up=False),
             "setup": setup,
         }
     )
@@ -338,9 +346,10 @@ def suggest_preopen_levels(
                 f"a break of the pre-market high {pmh:g} while above VWAP"
             ),
             "invalidIf": (
-                f"Opens below pre-market VWAP {pmv:.2f}, loses VWAP after the open, "
-                f"or no break of {pmh:g} by {by}"
+                f"Cancel the order if it opens below pre-market VWAP {pmv:.2f} or hasn't broken "
+                f"{pmh:g} by {by}; once in, sell if a 5-min candle closes below VWAP"
             ),
+            "exitVwap": round(pmv, 2),
             "setup": "pre-market high breakout (confirm after the open)",
             "conditional": True,
         }
