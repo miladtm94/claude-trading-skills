@@ -109,10 +109,11 @@ The script applies the hard filters (up >20%, penny stock, momentum below 3, no 
 Write `work/scan.json` to `scans/<YYYY-MM-DD Sydney date>-<suffix>` (suffix from the schedule table) with `db_write` (`op: set`; pass `ifVersion` if the document exists). Then send it to Telegram:
 
 ```bash
-python3 skills/momentum-desk-daytrade/scripts/notify_telegram.py --scan-json work/scan.json
+python3 skills/momentum-desk-daytrade/scripts/notify_telegram.py --scan-json work/scan.json \
+  --settings-file work/telegram.txt
 ```
 
-It reads `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` from the environment, flags grade A as GOLDEN, rings for A or B and arrives silently otherwise; when the variables are missing it skips and says so. Never print, echo or log the token. Mention in the notes if Telegram failed. Finish with the notification text, one line per ranked setup and nothing else. The order word follows `orderType`: `buy above` (buy-stop), `buy now near` (market), `limit buy at` (limit). Grade C lines start with `PAPER` instead of `SETUP`:
+First save the `settings/telegram` document with `db_get` and `as_file: true` (never without `as_file`, so the token stays out of the transcript) and copy that file to `work/telegram.txt`; Milad enters the bot token and chat id in the app's Rules tab. The script uses `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` from the environment when they are set, otherwise the settings file, flags grade A as GOLDEN, rings for A or B and arrives silently otherwise; when the variables are missing it skips and says so. Never print, echo or log the token. Mention in the notes if Telegram failed. Finish with the notification text, one line per ranked setup and nothing else. The order word follows `orderType`: `buy above` (buy-stop), `buy now near` (market), `limit buy at` (limit). Grade C lines start with `PAPER` instead of `SETUP`:
 
 ```
 SETUP 1 · SLX (ASX) · grade A · buy above 3.23 · stop 3.09 · half at 3.37 · target 3.51 · net R:R 1.8 · data real-time

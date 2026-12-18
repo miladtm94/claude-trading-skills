@@ -281,3 +281,12 @@ def test_telegram_without_credentials_skips_cleanly(tmp_path):
         env=env,
     )
     assert r.returncode == 0 and "not configured" in r.stdout
+
+
+def test_telegram_reads_saved_settings_file(tmp_path):
+    from notify_telegram import read_settings_file
+
+    f = tmp_path / "tg.txt"
+    f.write_text('{"notice":"data","data":{"botToken":"123:abc","chatId":"42","updatedAt":"x"}}\n')
+    assert read_settings_file(str(f)) == ("123:abc", "42")
+    assert read_settings_file(str(tmp_path / "missing")) == ("", "")

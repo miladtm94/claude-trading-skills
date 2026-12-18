@@ -21,27 +21,20 @@ Each scheduled scan sends its result to Telegram with `scripts/notify_telegram.p
 
 ## 3. Give the token to the scheduled scans
 
-The scans run in a Claude cloud environment. Store the values there, not in the repo:
+Open Momentum Desk, go to the **Rules** tab, and fill in **Telegram alerts** (bot token and chat id), then **Save Telegram details**. They are stored in the app's private database (`settings/telegram`, readable only by you and your scheduled scans) and the token is never shown again; **Remove** deletes them.
 
-1. Open [claude.ai/code](https://claude.ai/code), open the environment the Momentum scan scheduled tasks use (the environment picker in a task's editor shows which; usually **Default**), and select its settings icon.
-2. In **Environment variables** add:
-   ```text
-   TELEGRAM_BOT_TOKEN=123456789:AA...
-   TELEGRAM_CHAT_ID=123456789
-   ```
-3. If **Network access** is **Limited**, add `api.telegram.org` to **Allowed domains** (keep **Allow package managers** checked).
-4. Save. New scan runs pick the values up; sessions already running keep the old values.
+Scheduled scans read that document with `db_get` and `as_file: true`, so the token never appears in a transcript, and pass the file to `notify_telegram.py --settings-file`. A Claude Code session whose cloud environment sets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` uses those instead.
 
-Anyone who can use that environment can read its variables, so keep it personal. If the token ever leaks, send `/revoke` to @BotFather and replace the variable.
+If the token ever leaks, send `/revoke` to @BotFather and save the new one.
 
 ## 4. Test
 
-From a cloud session in that environment:
+From a session that has the details (environment variables or the saved settings file):
 
 ```bash
-python3 skills/momentum-desk-daytrade/scripts/notify_telegram.py --test
+python3 skills/momentum-desk-daytrade/scripts/notify_telegram.py --test --settings-file work/telegram.txt
 ```
 
-`telegram: sent` means it works. `not configured` means the variables didn't reach the session (start a new one). `FAILED - Unauthorized` is a wrong token; `chat not found` means the chat id is wrong or you haven't pressed Start in the bot chat.
+`telegram: sent` means it works. `not configured` means neither the variables nor the saved app settings were found. `FAILED - Unauthorized` is a wrong token; `chat not found` means the chat id is wrong or you haven't pressed Start in the bot chat.
 
 To preview a scan message without sending: `notify_telegram.py --scan-json work/scan.json --dry-run`.

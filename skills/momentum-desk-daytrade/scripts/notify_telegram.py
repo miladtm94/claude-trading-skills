@@ -6,10 +6,14 @@ Telegram chat through the Bot API. Grade A setups are flagged GOLDEN; any A or
 B setup makes the message ring, while "no trade" and watch-only scans arrive
 silently so they don't wake you.
 
-Credentials come from environment variables only (never from the repo):
+Credentials never come from the repo. In order:
 
-- ``TELEGRAM_BOT_TOKEN``: the token @BotFather gave you
-- ``TELEGRAM_CHAT_ID``: your chat id with the bot (a number)
+1. Environment variables ``TELEGRAM_BOT_TOKEN`` and ``TELEGRAM_CHAT_ID``
+   (a cloud environment's variables, in Claude Code scheduled tasks)
+2. ``--settings-file``: the ``settings/telegram`` document of the Momentum Desk
+   database (``botToken``, ``chatId``), saved by ``db_get`` with ``as_file``
+   so the token never appears in a transcript. Milad enters it in the app's
+   Rules tab under "Telegram alerts".
 
 When either is missing the script prints a note and exits 0, so a scan never
 fails because Telegram is not set up. It never prints the token.
@@ -174,6 +178,41 @@ def send(token: str, chat_id: str, text: str, silent: bool, retries: int = 2) ->
     return False, last
 
 
+def read_settings_file(path: str) -> tuple[str, str]:
+    """botToken and chatId from a db_get file (JSON lines, possibly wrapped)."""
+
+    def find(obj: Any) -> tuple[str, str] | None:
+        if isinstance(obj, dict):
+            if obj.get("botToken") and obj.get("chatId"):
+                return str(obj["botToken"]).strip(), str(obj["chatId"]).strip()
+            for v in obj.values():
+                hit = find(v)
+                if hit:
+                    return hit
+        elif isinstance(obj, list):
+            for v in obj:
+                hit = find(v)
+                if hit:
+                    return hit
+        return None
+
+    try:
+        text = open(path, encoding="utf-8").read()
+    except OSError:
+        return "", ""
+    for line in [text, *text.splitlines()]:
+        start = line.find("{")
+        if start < 0:
+            continue
+        try:
+            hit = find(json.loads(line[start:]))
+        except ValueError:
+            continue
+        if hit:
+            return hit
+    return "", ""
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(description="Send a Momentum Desk scan to Telegram")
     src = p.add_mutually_exclusive_group(required=True)
@@ -182,6 +221,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     src.add_argument("--test", action="store_true", help="send a short test message")
     p.add_argument("--silent", action="store_true", help="deliver without sound")
     p.add_argument("--dry-run", action="store_true", help="print the message, don't send")
+    p.add_argument(
+        "--settings-file", help="db_get file of settings/telegram (used when env vars are unset)"
+    )
     return p.parse_args(argv)
 
 
@@ -201,8 +243,13 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+    if (not token or not chat_id) and args.settings_file:
+        token, chat_id = read_settings_file(args.settings_file)
     if not token or not chat_id:
-        print("telegram: not configured (TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID missing); skipped")
+        print(
+            "telegram: not configured (no TELEGRAM_* variables and no saved Telegram details "
+            "in Momentum Desk settings); skipped"
+        )
         return 0
     ok, why = send(token, chat_id, text, silent)
     print(f"telegram: {'sent' if ok else 'FAILED - ' + why}{' (silent)' if ok and silent else ''}")
