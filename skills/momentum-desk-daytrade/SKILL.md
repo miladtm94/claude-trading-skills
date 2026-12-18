@@ -25,24 +25,23 @@ Find the best one to three intraday setups where fresh, company-specific news is
 
 ## Schedule and phases
 
-All times are set in the exchange's own time zone, so daylight saving in Sydney and New York is handled automatically. Sydney times below are for AEDT (Oct–Apr).
+Three scheduled tasks, one per market, each firing several times a day. Each run starts with `scripts/session_slot.py --market <asx|us|crypto>`, which reads the clock and the exchange calendar and prints which scan this is (`run`, `session`, `phase`, `docId`, `replay`). Schedules are set in the exchange's own time zone, so daylight saving is handled; Sydney times below are for AEDT (Oct–Apr).
 
-| Scan | Exchange time | Sydney (AEDT) | Phase | Doc id suffix | Purpose |
-|---|---|---|---|---|---|
-| ASX pre-open | 9:07am Sydney | 9:07am | `preopen` | `-asxpre` | Watchlist + conditional plans before the 10:00 open, from overnight US, SPI 200 futures, commodities and pre-open announcements |
-| ASX open | 10:37am Sydney | 10:37am | `open` | `-asx` | Exact levels once 20-min-delayed IBKR data holds the full 15-min opening range |
-| ASX midday | 11:45am Sydney | 11:45am | `open` | `-asx2` | Recheck; replays last night's US scans |
-| US pre-market | 8:41am New York | 12:41am | `preopen` | `-uspre` | Pre-market gappers with IBKR outside-RTH bars, ES/NQ futures; conditional pre-market-high breakouts |
-| US open | 9:50am New York | 1:50am | `open` | `-us` | Opening-range levels on real-time data |
-| US mid-morning | 10:55am New York | 2:55am | `open` | `-us2` | Recheck; replays today's ASX scans |
+| Task | Schedule | Runs (Sydney, AEDT) | Slots |
+|---|---|---|---|
+| Stocks – ASX | `CRON_TZ=Australia/Sydney 37 9,10,11 * * 1-5` | 9:37, 10:37, 11:37 | `pre` (watchlist + conditional plans before the 10:00 open), `open` (levels once 20-min-delayed IBKR data holds the 10:00–10:15 opening range), `mid` (recheck + replay of the last US session) |
+| Stocks – US | `CRON_TZ=America/New_York 50 8,9,10 * * 1-5` | 12:50, 1:50, 2:50am | `pre` (pre-market gappers, IBKR outside-RTH bars, ES/NQ futures), `open` (opening-range levels on real-time data), `mid` (recheck + replay of the last ASX session) |
+| Crypto | `CRON_TZ=Australia/Sydney 47 7,15,21 * * *` | 7:47am, 3:47pm, 9:47pm daily | `am`, `pm`, `eve` (see "Crypto scan") |
 
-Each scheduled scan has a time budget: publish within about 15 minutes of starting. Pre-open and open scans skip Step 0 (the replay), because a late signal is worth less than a missing replay; the second scan of each session does the replay.
+Stock scans cover stocks only; crypto has its own task and never rides along. Scan documents are `scans/<exchange date>-<market>-<slot>` (for example `scans/2026-12-18-asx-pre`, `scans/2026-12-17-us-open`, `scans/2026-12-18-crypto-am`); `session_slot.py` prints the id. A separate log-sync task copies recent scans to `logs/momentum-desk/` in the local clone (git-ignored) with `scripts/export_logs.py`.
+
+Each scheduled scan has a time budget: publish within about 15 minutes of starting. `pre` and `open` scans skip Step 0 (the replay), because a late signal is worth less than a missing replay; `mid` scans do the replay.
 
 ## Workflow
 
 ### Before Step 0: Trading day check
 
-Run `python3 skills/momentum-desk-daytrade/scripts/market_calendar.py --market <asx|us>`. If `open` is false (weekend or exchange holiday), send `notify_telegram.py --text "<Session>: market closed today (<reason>)." --silent`, publish nothing, and finish with that one line. Mention `earlyClose` in the notes when true (ASX closes 2:10pm, US 1:00pm).
+Run `python3 skills/momentum-desk-daytrade/scripts/session_slot.py --market <asx|us|crypto>` (it wraps `market_calendar.py`). If `run` is false (weekend or exchange holiday), send `notify_telegram.py --text "<Session>: market closed today (<reason>)." --silent`, publish nothing, and finish with that one line. Mention `earlyClose` in the notes when true (ASX closes 2:10pm, US 1:00pm).
 
 ### Step 0: Replay the previous scan (second scans only)
 
@@ -143,6 +142,19 @@ python3 skills/momentum-desk-daytrade/scripts/plan_trade.py \
 - `reports/momentum_desk_review_<date>.json` and `.md`
 - `reports/stockbee_episodic_pivot_<timestamp>.json` from Step 4
 
+## Crypto scan
+
+Crypto runs as its own scheduled task (never inside a stock scan), every day, against Kraken's liquid USD pairs (the AUD pairs are thin; Kraken Pro AU trades the USD pairs).
+
+1. `session_slot.py --market crypto` gives the slot and document id.
+2. Step 1 (settings, journal, breaker) as for stocks.
+3. Regime: run `crypto-regime-analyzer` (needs `api.coingecko.com` and `fapi.binance.com` allowed). If it can't run, say so; every crypto setup is then capped at grade B.
+4. Features and levels: `python3 skills/momentum-desk-daytrade/scripts/crypto_features.py --levels-out work/levels.json --candidates-out work/candidates.json` (needs `api.kraken.com`). It ranks the universe by 24h volume, reads 1-hour bars and finds two long setups:
+   - **24h-high breakout**: up at least 3% in 24h, above the 24h VWAP, within 2% of the 24h high, volume at least 1.2x normal. Buy-stop above the 24h high, stop under the 24h VWAP.
+   - **Dip reversal** (counter-trend): at least 10% below the 7-day high, 1h RSI at or below 30 in the last 12 hours, then a 1h close above the prior 1h high with RSI turning up. Buy-stop above the latest 1h high, stop under the 12-hour low. A dip that hasn't turned gets a `watchPlan` only.
+5. Research only the coins with a setup or watch plan: coin-specific news (listings, ETF flows, unlocks, hacks, exchange news), funding and fear/greed. Fill `catalyst` and `sourceUrl`, lower `momentum` when the move is market-wide with no coin news, and drop a coin with negative news (hack, unlock, delisting).
+6. `build_scan.py --session "<session>" --market-json work/market.json --candidates-json work/candidates.json --levels-json work/levels.json [--crypto-regime-json <report>] --output work/scan.json`, then publish to the slot's `docId` and send Telegram as in Step 6. Watch-only dips go in the notes.
+
 ## Resources
 
 - `references/scan_workflow.md` — search plan, EP field mapping, rejection rules
@@ -152,3 +164,6 @@ python3 skills/momentum-desk-daytrade/scripts/plan_trade.py \
 - `references/ibkr_data.md` — IBKR connector calls, file layout for `ibkr_features.py`, futures and extended hours, data-status rules
 - `scripts/market_calendar.py` — ASX and US trading days, holidays and early closes
 - `scripts/notify_telegram.py` — Telegram delivery (setup in `references/telegram_setup.md`)
+- `scripts/session_slot.py` — which scan a scheduled run is (slot, phase, document id, replay)
+- `scripts/crypto_features.py` — Kraken 1h features, breakout and dip-reversal levels
+- `scripts/export_logs.py` — writes scans to `logs/momentum-desk/` for the local log sync

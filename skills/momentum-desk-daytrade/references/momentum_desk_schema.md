@@ -5,7 +5,7 @@ The Momentum Desk app is a Claude artifact with a document database. Collections
 | Path | Written by | Read by |
 |---|---|---|
 | `settings/main` | App (Rules screen) | Scans, reviews |
-| `scans/<YYYY-MM-DD>-<asxpre\|asx\|asx2\|uspre\|us\|us2>` | Scheduled scans (`build_scan.py` output); `phase` is `preopen` or `open`, and pre-open scans carry a `watchlist` | App Scan tab |
+| `scans/<exchange date>-<asx\|us>-<pre\|open\|mid>`, `scans/<Sydney date>-crypto-<am\|pm\|eve>` | Scheduled scans (`build_scan.py` output; ids from `session_slot.py`); `phase` is `preopen` or `open`, and pre-open scans carry a `watchlist`. Older scans used `-asx`, `-asx2`, `-us`, `-us2` | App Scan tab |
 | `journal/<id>` | App (Plan → Log trade; Journal → Close) | Reviews |
 | `reviews/<YYYY-MM-DD>` | Weekly review (`review_journal.py` output) | App Journal tab |
 | `outcomes/<scan id>` | Next scan (`replay_outcomes.py` output) | App Scan tab (past scans) |
@@ -23,7 +23,7 @@ The Momentum Desk app is a Claude artifact with a document database. Collections
 ```json
 {
   "scannedAt": "2026-12-01T13:52:31Z",
-  "session": "US pre-market + crypto",
+  "session": "US pre-market",
   "market": {"mood": "mixed", "summary": "...", "items": [{"name": "S&P 500 fut", "value": "6,850", "change": "+0.4%"}]},
   "fx": {"AUDUSD": 0.67},
   "noTrade": false,

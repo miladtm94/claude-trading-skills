@@ -17,6 +17,7 @@ Run an intraday news-momentum scan for an Australia-based trader (ASX via Betash
 
 <span class="badge badge-free">No API</span>
 
+[Download Skill Package (.skill)](https://github.com/tradermonty/claude-trading-skills/raw/main/skill-packages/momentum-desk-daytrade.skill){: .btn .btn-primary .fs-5 .mb-4 .mb-md-0 .mr-2 }
 [View Source on GitHub](https://github.com/tradermonty/claude-trading-skills/tree/main/skills/momentum-desk-daytrade){: .btn .fs-5 .mb-4 .mb-md-0 }
 
 <details open markdown="block">
@@ -68,7 +69,7 @@ python3 skills/momentum-desk-daytrade/scripts/replay_outcomes.py \
 
 ### Before Step 0: Trading day check
 
-Run `python3 skills/momentum-desk-daytrade/scripts/market_calendar.py --market <asx|us>`. If `open` is false (weekend or exchange holiday), send `notify_telegram.py --text "<Session>: market closed today (<reason>)." --silent`, publish nothing, and finish with that one line. Mention `earlyClose` in the notes when true (ASX closes 2:10pm, US 1:00pm).
+Run `python3 skills/momentum-desk-daytrade/scripts/session_slot.py --market <asx|us|crypto>` (it wraps `market_calendar.py`). If `run` is false (weekend or exchange holiday), send `notify_telegram.py --text "<Session>: market closed today (<reason>)." --silent`, publish nothing, and finish with that one line. Mention `earlyClose` in the notes when true (ASX closes 2:10pm, US 1:00pm).
 
 ### Step 0: Replay the previous scan (second scans only)
 
@@ -170,6 +171,8 @@ Run `review_journal.py` (Step 1) and write the JSON to `reviews/<YYYY-MM-DD>`. A
 **Scripts:**
 
 - `skills/momentum-desk-daytrade/scripts/build_scan.py`
+- `skills/momentum-desk-daytrade/scripts/crypto_features.py`
+- `skills/momentum-desk-daytrade/scripts/export_logs.py`
 - `skills/momentum-desk-daytrade/scripts/ibkr_features.py`
 - `skills/momentum-desk-daytrade/scripts/market_calendar.py`
 - `skills/momentum-desk-daytrade/scripts/md_core.py`
@@ -177,3 +180,4 @@ Run `review_journal.py` (Step 1) and write the JSON to `reviews/<YYYY-MM-DD>`. A
 - `skills/momentum-desk-daytrade/scripts/plan_trade.py`
 - `skills/momentum-desk-daytrade/scripts/replay_outcomes.py`
 - `skills/momentum-desk-daytrade/scripts/review_journal.py`
+- `skills/momentum-desk-daytrade/scripts/session_slot.py`

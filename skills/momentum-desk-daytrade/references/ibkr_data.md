@@ -57,4 +57,4 @@ US single stocks: `get_price_snapshot` before the open returns the latest extend
 
 ## Timing
 
-See the schedule in `SKILL.md`. Pre-open scans (9:07am Sydney, 8:41am New York) deliver a plan before the bell. The ASX open scan runs at 10:37am Sydney because ASX data from IBKR is delayed 20 minutes without an ASX real-time subscription: at 10:37 the delayed bars cover the full 10:00–10:15 opening range (at 10:20 they often held only the first bar). With an ASX real-time subscription it could run at about 10:20am. The US open scan runs at 9:50am New York on real-time data.
+See the schedule in `SKILL.md`. Pre-open scans (9:37am Sydney, 8:50am New York) deliver a plan before the bell. The ASX open scan runs at 10:37am Sydney because ASX data from IBKR is delayed 20 minutes without an ASX real-time subscription: at 10:37 the delayed bars cover the full 10:00–10:15 opening range (at 10:20 they often held only the first bar). With an ASX real-time subscription it could run at about 10:20am. The US open scan runs at 9:50am New York on real-time data.

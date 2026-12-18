@@ -146,6 +146,7 @@ def grade(
     plan: dict[str, Any],
     ep_report_present: bool,
     mood: str | None,
+    regime_measured: bool = True,
 ) -> tuple[str, list[str]]:
     """A = take at full risk, B = half risk, C = paper only. Returns grade and why."""
     caps: list[tuple[str, str]] = []
@@ -163,6 +164,8 @@ def grade(
             caps.append(("B" if pullback else "C", EP_STATE_NOTE[state]))
         elif state != "ACTIONABLE_DAY1":
             caps.append(("C", EP_STATE_NOTE.get(state, f"EP analyzer state {state}.")))
+    if c["market"] == "Crypto" and not regime_measured:
+        caps.append(("B", "Crypto regime not measured."))
     if c.get("momentum") is not None and c["momentum"] < 4:
         caps.append(("B", f"Momentum {c['momentum']:.0f}/5."))
     if plan.get("verdict") == "CAUTION":
@@ -261,7 +264,7 @@ def build(
             c["rank"], c["grade"], c["rejectReason"] = None, None, reason
             rejected.append(c)
             continue
-        g, why = grade(c, ep, plan, bool(eps), mood)
+        g, why = grade(c, ep, plan, bool(eps), mood, regime_measured=regime is not None)
         sized = sized_plan(c, s, g)
         if sized["verdict"] == "SKIP" and g != "C":
             why.append(f"At {GRADE_LABEL[g]}: {sized['fails'][0]} Paper only.")
