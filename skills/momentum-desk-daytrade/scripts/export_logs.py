@@ -96,9 +96,13 @@ def outcome_lines(doc_id: str, d: dict[str, Any]) -> list[str]:
     rows = d.get("results") or d.get("candidates") or []
     parts = []
     for r in rows if isinstance(rows, list) else []:
-        if isinstance(r, dict):
-            parts.append(f"{r.get('symbol')} {r.get('result') or r.get('outcome') or ''} "
-                         f"{r.get('r') if r.get('r') is not None else ''}".strip())  # fmt: skip
+        if not isinstance(r, dict):
+            continue
+        result = r.get("result") or r.get("outcome") or ""
+        if result in ("NO_DATA", ""):
+            continue  # names that were never ranked or had no bars
+        rr = f" {r['r']:+.2f}R" if isinstance(r.get("r"), (int, float)) else ""
+        parts.append(f"{r.get('symbol')} {result}{rr}")
     return [f"- replay `{doc_id}`: " + ("; ".join(parts) if parts else "see JSON")]
 
 
